@@ -19,8 +19,9 @@ const confirmation = byId("password-confirmation");
 const emailCode = byId("email-code");
 const fileInput = byId("audio-file");
 const chatByLecture = new Map();
+const motionPreference = matchMedia("(prefers-reduced-motion: no-preference)");
 
-if ("IntersectionObserver" in window && matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+if ("IntersectionObserver" in window && motionPreference.matches) {
   const sections = new IntersectionObserver((entries, observer) => {
     for (const entry of entries) {
       if (!entry.isIntersecting) continue;
@@ -32,6 +33,82 @@ if ("IntersectionObserver" in window && matchMedia("(prefers-reduced-motion: no-
     sections.observe(section);
   }
 }
+
+const previewStage = document.querySelector(".preview-stage");
+if (previewStage) {
+  let tiltFrame = 0;
+
+  function resetPreviewTilt() {
+    cancelAnimationFrame(tiltFrame);
+    previewStage.style.removeProperty("--preview-tilt-x");
+    previewStage.style.removeProperty("--preview-tilt-y");
+  }
+
+  previewStage.addEventListener("pointermove", ({ pointerType, clientX, clientY }) => {
+    if (pointerType !== "mouse" || !motionPreference.matches) return;
+    cancelAnimationFrame(tiltFrame);
+    tiltFrame = requestAnimationFrame(() => {
+      const { left, top, width, height } = previewStage.getBoundingClientRect();
+      if (!width || !height) return;
+      const x = (clientX - left) / width - .5;
+      const y = (clientY - top) / height - .5;
+      previewStage.style.setProperty("--preview-tilt-x", `${-y * 14}deg`);
+      previewStage.style.setProperty("--preview-tilt-y", `${x * 14}deg`);
+    });
+  });
+  previewStage.addEventListener("pointerleave", resetPreviewTilt);
+  previewStage.addEventListener("pointercancel", resetPreviewTilt);
+  motionPreference.addEventListener("change", resetPreviewTilt);
+}
+
+const heroVideo = byId("hero-video");
+const heroVideoToggle = byId("hero-video-toggle");
+if (heroVideo && heroVideoToggle) {
+  let inViewport = !("IntersectionObserver" in window);
+  let pausedByUser = false;
+  heroVideo.muted = true;
+
+  function syncHeroVideo() {
+    if (!inViewport || document.hidden || !motionPreference.matches || pausedByUser) {
+      heroVideo.pause();
+      return;
+    }
+    if (heroVideo.error || !heroVideo.paused) return;
+    if (!heroVideo.hasAttribute("src")) heroVideo.src = heroVideo.dataset.src;
+    void heroVideo.play().catch((error) => {
+      if (error.name === "NotAllowedError") heroVideoToggle.hidden = false;
+    });
+  }
+
+  heroVideo.addEventListener("playing", () => {
+    heroVideo.parentElement.classList.add("is-visible");
+    heroVideoToggle.textContent = "Пауза видео";
+    heroVideoToggle.hidden = false;
+  });
+  heroVideo.addEventListener("pause", () => {
+    heroVideoToggle.textContent = "Включить видео";
+  });
+  heroVideo.addEventListener("error", () => {
+    heroVideo.parentElement.classList.remove("is-visible");
+    heroVideoToggle.hidden = true;
+  });
+  heroVideoToggle.addEventListener("click", () => {
+    pausedByUser = !heroVideo.paused;
+    syncHeroVideo();
+  });
+  motionPreference.addEventListener("change", syncHeroVideo);
+  document.addEventListener("visibilitychange", syncHeroVideo);
+  if ("IntersectionObserver" in window) {
+    const heroVisibility = new IntersectionObserver(([entry]) => {
+      inViewport = entry.isIntersecting;
+      syncHeroVideo();
+    });
+    heroVisibility.observe(heroVideo.closest(".hero"));
+  } else {
+    syncHeroVideo();
+  }
+}
+
 let registration = false;
 let pendingRegistration = null;
 let authBusy = false;
@@ -132,7 +209,8 @@ function setSession(value) {
   updateAdminControls(value?.is_admin);
   byId("guest-panel").hidden = !!value;
   byId("study-panel").hidden = !value;
-  byId("account").textContent = value ? "Выйти ↗" : "Войти ↗";
+  byId("account").textContent = value ? "Выйти" : "Войти";
+  byId("header-register").hidden = !!value;
   lectures = [];
   libraryOffset = 0;
   hasMore = false;
@@ -222,8 +300,8 @@ async function login(email, secret) {
   fileInput.focus({ preventScroll: true });
 }
 
-function showAuth() {
-  authMode(false);
+function showAuth(create = false) {
+  authMode(create);
   authDialog.showModal();
 }
 
@@ -251,6 +329,7 @@ async function onAccount() {
 }
 
 byId("account").addEventListener("click", onAccount);
+byId("header-register").addEventListener("click", () => showAuth(true));
 
 function closeAdminWindow() {
   adminWindow?.close();
@@ -296,7 +375,7 @@ window.addEventListener("message", async (event) => {
   }
 });
 
-byId("workspace-login").addEventListener("click", showAuth);
+byId("workspace-login").addEventListener("click", () => showAuth());
 byId("start-lecture").addEventListener("click", (event) => {
   if (session || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
@@ -481,6 +560,10 @@ byId("upload-form").addEventListener("submit", async (event) => {
       notice("upload-notice", "Очередь обработки недоступна. Попробуй загрузить запись позже.", true);
       void loadLibrary();
       openLecture(failedLectureId, file.name);
+    } else if (error.status === 409) {
+      notice("upload-notice", "Лимит хранения аудио в аккаунте исчерпан.", true);
+    } else if (error.status === 507) {
+      notice("upload-notice", "На сервере мало места. Попробуй загрузить запись позже.", true);
     } else {
       notice("upload-notice", error.message, true);
     }

@@ -1,7 +1,7 @@
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -135,6 +135,7 @@ async def test_unhandled_api_error_records_safe_event_for_user(
     factory: async_sessionmaker[AsyncSession],
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     settings.admin_email = "admin@example.com"
     administrator = await register_and_login(client, "admin@example.com")
@@ -145,12 +146,12 @@ async def test_unhandled_api_error_records_safe_event_for_user(
     monkeypatch.setattr(
         "app.api.lectures.owned_lecture", AsyncMock(side_effect=RuntimeError("private message"))
     )
-    transport = ASGITransport(app=app, raise_app_exceptions=False)
-    async with AsyncClient(transport=transport, base_url="http://test") as internal_client:
-        failed = await internal_client.get(
-            "/api/v1/lectures/13a04faa-8ce3-4114-b3cc-c646555449f0", headers=member_headers
-        )
+    failed = await client.get(
+        "/api/v1/lectures/13a04faa-8ce3-4114-b3cc-c646555449f0", headers=member_headers
+    )
     assert failed.status_code == 500 and "private message" not in failed.text
+    assert "private message" not in caplog.text
+    assert "Request failed (RuntimeError)" in caplog.text
     logs = await client.get(
         "/api/v1/admin/events", headers=admin_headers, params={"level": "error"}
     )

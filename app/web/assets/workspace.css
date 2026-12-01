@@ -1,0 +1,172 @@
+#workspace .panel,
+#auth-dialog {
+  border: 1px solid var(--rule);
+  border-color: color-mix(in srgb, var(--rule), var(--accent) 22%);
+  border-radius: 1.15rem;
+  background: var(--surface);
+  background: linear-gradient(145deg, var(--accent-surface), var(--surface) 65%);
+  box-shadow: 0 1rem 2.5rem color-mix(in srgb, var(--dialog-shadow), transparent 52%);
+}
+
+#workspace .workspace-grid {
+  gap: clamp(.85rem, 2vw, 1.4rem);
+}
+
+#workspace .panel-heading {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+#workspace .panel-heading h3 {
+  margin: 0;
+}
+
+#workspace .guest p {
+  color: var(--ink);
+}
+
+#workspace .upload-area {
+  padding: clamp(.85rem, 2.2vw, 1.35rem);
+  border-radius: .82rem;
+}
+
+#workspace .upload-area:focus-within,
+#workspace .upload-area.is-dragging {
+  border-color: var(--focus);
+  background: var(--accent-surface);
+}
+
+#workspace input::file-selector-button {
+  min-height: 44px;
+}
+
+#workspace .upload-area small,
+#workspace .lecture-row > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#workspace .lecture-list li + li {
+  margin-top: .3rem;
+  border-top: 0;
+}
+
+#workspace .lecture-row {
+  min-height: 3.4rem;
+  padding: .6rem .75rem;
+  border: 1px solid var(--rule);
+  border-radius: .75rem;
+  background: var(--surface);
+}
+
+#workspace .lecture-row:hover,
+#workspace .lecture-row[aria-current="true"] {
+  background: var(--accent-surface);
+}
+
+#workspace .lecture-row[aria-current="true"] {
+  border-color: var(--focus);
+}
+
+#workspace .status {
+  padding: .23rem .56rem;
+  border-radius: 999px;
+}
+
+#workspace .result-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .3rem;
+  padding: .3rem;
+  border: 1px solid var(--rule);
+  border-radius: .9rem;
+  background: var(--wash);
+}
+
+#workspace .result-tabs button {
+  min-width: 0;
+  padding-inline: .28rem;
+  border: 1px solid transparent;
+  border-radius: .63rem;
+  font-size: clamp(.83rem, 1.5vw, .96rem);
+  overflow-wrap: anywhere;
+}
+
+#workspace .result-tabs button[aria-selected="true"] {
+  color: var(--accent-ink);
+  border-color: var(--outline);
+  background: var(--accent-surface);
+}
+
+#workspace [role="tabpanel"] {
+  min-width: 0;
+  padding-block: .35rem .15rem;
+}
+
+#workspace .flashcard,
+#workspace .chat-bubble {
+  border-radius: .85rem;
+}
+
+#workspace #chat-log {
+  overscroll-behavior: contain;
+}
+
+#workspace #chat-form textarea,
+#auth-dialog input {
+  min-height: 44px;
+  border-radius: .68rem;
+}
+
+#auth-dialog {
+  border-color: var(--outline);
+  box-shadow: 0 1.5rem 4rem var(--dialog-shadow);
+}
+
+#auth-dialog::backdrop {
+  backdrop-filter: blur(5px);
+}
+
+#auth-dialog .dialog-inner h2 {
+  padding-inline-end: 2.25rem;
+  overflow-wrap: anywhere;
+}
+
+#auth-dialog .close {
+  border-radius: .68rem;
+}
+
+#auth-dialog .text-link {
+  min-height: 44px;
+  color: var(--accent-ink);
+}
+
+#auth-dialog .password-input .button {
+  flex-shrink: 0;
+}
+
+#auth-dialog #email-code {
+  font-family: var(--mono);
+  letter-spacing: .16em;
+}
+
+@media (max-width: 700px) {
+  #workspace .guest .button {
+    width: 100%;
+  }
+}
+
+@media (max-width: 480px) {
+  #workspace .result-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #workspace .lecture-row {
+    flex-wrap: wrap;
+    gap: .35rem .65rem;
+  }
+
+  #workspace .chat-bubble {
+    max-width: 95%;
+  }
+}

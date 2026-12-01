@@ -1,3 +1,7 @@
+from base64 import b64encode
+from hashlib import sha384
+from html.parser import HTMLParser
+
 from httpx import URL, AsyncClient
 
 from app.api.deps import DOCS_COOKIE
@@ -5,6 +9,59 @@ from app.core.config import Settings
 from tests.conftest import register_and_login
 
 DOCS_PATHS = ("/docs", "/openapi.json", "/redoc", "/docs/oauth2-redirect")
+
+
+class PageResources(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.urls: list[tuple[str, str | None]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if tag in {"script", "link"}:
+            url = attributes.get("src" if tag == "script" else "href")
+            assert url is not None, "Document scripts must be served from a local file"
+            self.urls.append((url, attributes.get("integrity")))
+
+
+async def test_documentation_uses_local_assets_with_integrity(
+    client: AsyncClient, settings: Settings
+) -> None:
+    settings.admin_email = "admin@example.com"
+    await register_and_login(client, settings.admin_email)
+    verified_resources = set()
+    for path in ("/docs", "/redoc", "/docs/oauth2-redirect"):
+        response = await client.get(path)
+        assert response.status_code == 200
+        directives = response.headers["content-security-policy"].split("; ")
+        assert "script-src 'self'" in directives
+        assert "connect-src 'self'" in directives
+        assert "frame-ancestors 'none'" in directives
+        if path == "/redoc":
+            assert "worker-src blob:" in directives
+
+        resources = PageResources()
+        resources.feed(response.text)
+        for url, integrity in resources.urls:
+            if url == "data:,":
+                continue
+            assert url.startswith("/assets/docs/")
+            asset = await client.get(url)
+            assert asset.status_code == 200
+            if url.endswith("/swagger-init.js"):
+                assert "validatorUrl: null" in asset.text
+                assert "queryConfigEnabled: false" in asset.text
+                continue
+            digest = b64encode(sha384(asset.content).digest()).decode()
+            assert integrity == f"sha384-{digest}"
+            verified_resources.add(url.rsplit("/", 1)[-1])
+
+    assert verified_resources == {
+        "swagger-ui-bundle.js",
+        "swagger-ui.css",
+        "redoc.standalone.js",
+        "oauth2-redirect.js",
+    }
 
 
 async def test_documentation_is_only_served_to_admins(

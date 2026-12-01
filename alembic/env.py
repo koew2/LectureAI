@@ -4,10 +4,11 @@ import asyncio
 from logging.config import fileConfig
 
 from sqlalchemy import Connection, pool
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.exc import SQLAlchemyError
 
 from alembic import context
 from app.core.config import get_settings
+from app.db import create_database_engine
 from app.models import Base
 
 config = context.config
@@ -35,7 +36,7 @@ def run_migrations(connection: Connection) -> None:
 
 
 async def online() -> None:
-    engine = create_async_engine(get_settings().database_url, poolclass=pool.NullPool)
+    engine = create_database_engine(get_settings(), poolclass=pool.NullPool)
     try:
         async with engine.connect() as connection:
             await connection.run_sync(run_migrations)
@@ -43,7 +44,10 @@ async def online() -> None:
         await engine.dispose()
 
 
-if context.is_offline_mode():
-    offline()
-else:
-    asyncio.run(online())
+try:
+    if context.is_offline_mode():
+        offline()
+    else:
+        asyncio.run(online())
+except (SQLAlchemyError, OSError) as exc:
+    raise RuntimeError(f"Database migration failed ({type(exc).__name__})") from None

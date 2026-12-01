@@ -4,16 +4,17 @@ import asyncio
 from uuid import UUID
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.config import get_settings
+from app.db import create_database_engine
 from app.models import AudioFile, LectureStatus
 from app.worker import enqueue_lecture
 
 
 async def unfinished_lectures() -> list[UUID]:
     settings = get_settings()
-    engine = create_async_engine(settings.database_url)
+    engine = create_database_engine(settings)
     try:
         factory = async_sessionmaker(engine)
         async with factory() as session:

@@ -4,12 +4,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import EmailStr, Field, SecretStr, field_validator
+from pydantic import EmailStr, Field, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
+    )
 
     database_url: str
     redis_url: str = "redis://localhost:6379/0"
@@ -22,11 +24,14 @@ class Settings(BaseSettings):
     smtp_host: str = ""
     smtp_port: int = Field(default=587, ge=1, le=65535)
     smtp_security: Literal["starttls", "ssl", "plain"] = "starttls"
+    smtp_require_tls: bool = False
     smtp_from: EmailStr | None = None
     smtp_username: str = ""
     smtp_password: SecretStr = SecretStr("")
     upload_dir: Path = Path("uploads")
     max_upload_bytes: int = Field(default=100 * 1024 * 1024, ge=1)
+    upload_quota_bytes: int = Field(default=2 * 1024**3, ge=1)
+    upload_min_free_bytes: int = Field(default=256 * 1024**2, ge=0)
     max_audio_seconds: int = Field(default=14400, ge=1)
     rate_limit_enabled: bool = False
     auth_requests_per_minute: int = Field(default=10, ge=1, le=10000)
@@ -64,4 +69,9 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    try:
+        return Settings()
+    except ValidationError as exc:
+        errors = exc.errors(include_url=False, include_context=False, include_input=False)
+        fields = sorted({str(error["loc"][0]) for error in errors if error["loc"]})
+        raise RuntimeError(f"Invalid application settings ({', '.join(fields)})") from None

@@ -20,8 +20,10 @@ logger = logging.getLogger(__name__)
 def _send_email(settings: Settings, recipient: str, subject: str, body: str) -> None:
     if not settings.smtp_host or not settings.smtp_from:
         raise OSError("SMTP host and sender are required")
-    if settings.smtp_security == "plain" and (settings.smtp_username or settings.smtp_password):
-        raise OSError("SMTP authentication requires TLS")
+    if settings.smtp_security == "plain" and (
+        settings.smtp_require_tls or settings.smtp_username or settings.smtp_password
+    ):
+        raise OSError("SMTP requires TLS in this configuration")
 
     message = EmailMessage()
     message["From"] = settings.smtp_from

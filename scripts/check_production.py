@@ -52,11 +52,11 @@ def check_environment(
         errors.append("SMTP_PORT must be a TCP port from 1 to 65535.")
     if bool(api.get("SMTP_USERNAME")) != bool(api.get("SMTP_PASSWORD")):
         errors.append("Set both SMTP_USERNAME and SMTP_PASSWORD when using SMTP authentication.")
-    security = api.get("SMTP_SECURITY", "starttls")
-    if security not in ("ssl", "starttls", "plain") or (
-        security == "plain" and api.get("SMTP_USERNAME")
-    ):
-        errors.append("Use SMTP_SECURITY=ssl or starttls with SMTP authentication.")
+    for service, environment in (("API", api), ("worker", worker)):
+        if environment.get("SMTP_SECURITY", "starttls") not in ("ssl", "starttls"):
+            errors.append(f"{service}: use SMTP_SECURITY=ssl or starttls in production.")
+        if environment.get("SMTP_REQUIRE_TLS", "").lower() != "true":
+            errors.append(f"{service}: enable SMTP_REQUIRE_TLS in production.")
 
     provider = worker.get("AI_PROVIDER", "openai")
     key_name = AI_KEYS.get(provider)

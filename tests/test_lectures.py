@@ -194,12 +194,20 @@ async def test_missing_lecture_and_invalid_id(
 
 
 async def test_frontend_serves_the_app_and_assets(client: AsyncClient) -> None:
-    page = await client.get("/")
-    assert page.status_code == 200 and 'lang="ru"' in page.text
+    for route in ("/", "/admin"):
+        page = await client.get(route)
+        assert page.status_code == 200 and 'lang="ru"' in page.text
+        assert 'src="/assets/theme.js' in page.text and "data-theme-toggle" in page.text
     for asset in (
         "styles.css",
+        "landing.css",
+        "workspace.css",
         "app.js",
+        "theme.js",
+        "lecture-background.mp4",
+        "lecture-materials.webp",
         "study-illustration.jpg",
+        "study-illustration-dark.webp",
         "inter-cyrillic.woff2",
         "inter-latin.woff2",
     ):

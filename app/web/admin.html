@@ -1,18 +1,25 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Админ-панель · LectureAI</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/assets/theme.js?v=3"></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=4">
   <script type="module" src="/assets/admin.js"></script>
 </head>
 <body>
   <header class="site-header">
     <div class="wrap header-inner">
       <a class="brand" href="/" target="_blank" rel="noopener"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>LectureAI</a>
-      <a class="button outline small" id="api-docs" href="/docs" target="_blank" rel="noopener" hidden>Документация API ↗</a>
+      <div class="header-actions">
+        <button type="button" class="button theme-toggle" data-theme-toggle aria-label="Тёмная тема" aria-pressed="true" hidden>
+          <span class="theme-icon" aria-hidden="true"></span>
+          <span class="theme-label" aria-hidden="true">Тёмная</span>
+        </button>
+        <a class="button outline small" id="api-docs" href="/docs" target="_blank" rel="noopener" hidden>Документация API ↗</a>
+      </div>
     </div>
   </header>
   <main class="wrap admin-main">

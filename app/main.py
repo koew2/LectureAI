@@ -13,6 +13,7 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api import admin, auth, docs, lectures
 from app.core.config import get_settings
@@ -21,6 +22,36 @@ from app.services.event_log import record_event
 from app.services.rate_limit import RateLimiter, RedisCounterStore
 
 logger = logging.getLogger(__name__)
+
+
+class SafeErrorMiddleware:
+    """Keep unhandled HTTP exceptions out of the server traceback log."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        started = False
+
+        async def track_response(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, track_response)
+        except Exception as exc:
+            if started:
+                # Abort an incomplete stream without handing its original traceback to Uvicorn.
+                raise RuntimeError(f"HTTP response interrupted ({type(exc).__name__})") from None
+            logger.error("Request failed (%s)", type(exc).__name__)
+            response = await application_error_handler(Request(scope, receive), exc)
+            await response(scope, receive, send)
 
 
 @asynccontextmanager
@@ -57,6 +88,7 @@ app = FastAPI(
     docs_url=None,
     redoc_url=None,
 )
+app.add_middleware(SafeErrorMiddleware)
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(lectures.router, prefix="/api/v1")
@@ -82,7 +114,6 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
     return JSONResponse(status_code=422, content={"detail": errors})
 
 
-@app.exception_handler(Exception)
 async def application_error_handler(request: Request, exc: Exception) -> JSONResponse:
     if request.url.path.startswith("/api/v1/"):
         factory = getattr(request.app.state, "session_factory", None)
@@ -96,7 +127,7 @@ async def application_error_handler(request: Request, exc: Exception) -> JSONRes
                         error=exc,
                         status_code=500,
                     )
-            except (SQLAlchemyError, OSError) as log_error:
+            except Exception as log_error:
                 logger.warning("Could not write API error event (%s)", type(log_error).__name__)
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 

@@ -5,10 +5,11 @@ from uuid import UUID
 
 from celery import Celery
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
+from app.db import create_database_engine
 from app.services.ai import AIService
 from app.services.processing import process_lecture
 from app.services.transcription import FasterWhisperTranscriber
@@ -48,7 +49,7 @@ def enqueue_lecture(file_id: UUID) -> None:
 async def run_lecture(file_id: UUID) -> None:
     settings = get_settings()
     # Celery invokes asyncio.run for each task: no pooled connections cross event loops.
-    engine = create_async_engine(settings.database_url, poolclass=NullPool)
+    engine = create_database_engine(settings, poolclass=NullPool)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     lock_id = int.from_bytes(file_id.bytes[:8], byteorder="big", signed=True)
     try:
