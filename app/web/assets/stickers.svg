@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="smile" viewBox="0 0 106 106">
+    <circle cx="53" cy="53" r="52" fill="white"/>
+    <circle cx="53" cy="53" r="46" fill="#ffdc53" stroke="#201d21" stroke-width="3.4"/>
+    <g fill="#201d21">
+      <ellipse cx="39" cy="43" rx="4.2" ry="11.5"/>
+      <ellipse cx="66" cy="42" rx="4.2" ry="11.5"/>
+    </g>
+    <path d="M25 60c6 27 48 30 56-3M20 63l9-5m48-3 9 4" stroke="#201d21" stroke-width="3.9" fill="none" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="summary" viewBox="0 0 84 80">
+    <g stroke="#211f25" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-10 41 40)">
+      <rect x="17" y="12" width="46" height="59" rx="5" fill="#211f25"/>
+      <rect x="14" y="9" width="46" height="59" rx="5" fill="#fffdf8"/>
+      <path d="M21 21h-9m9 10h-9m9 10h-9m9 10h-9m9 10h-9"/>
+      <path stroke="#b09bff" stroke-width="9" d="M31 23h18"/>
+      <path d="M29 24h19M29 34h18M29 44h10"/>
+      <path d="M40 57l2-11L67 21q3-3 6 0l3 3q2 3-1 6L51 55Z" fill="#b09bff"/>
+      <path d="m43 46 8 8m12-28 8 8"/>
+      <path d="m41 56 1-10 9 8Z" fill="#fffdf8"/>
+    </g>
+  </symbol>
+  <symbol id="transcript" viewBox="0 0 84 80">
+    <g stroke="#211f25" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" transform="rotate(9 42 38)">
+      <path d="M16 8h46q5 0 5 5v52q0 6-6 6H21q-5 0-5-5Z" fill="#211f25"/>
+      <path d="M12 12q0-5 5-5h32l14 14v41q0 6-5 6H17q-5 0-5-5Z" fill="#fffcf6"/>
+      <path d="M49 8v9q0 5 5 5h8" fill="#92d7af"/>
+      <path d="M23 21h15M23 30h25M23 40h8M23 50h6"/>
+      <rect x="34" y="36" width="43" height="25" rx="7" fill="#98e1bc"/>
+      <path d="M42 47v3m5-7v11m5-14v17m5-11v5m5-9v13m5-10v7m5-5v3" stroke-width="2.2"/>
+    </g>
+  </symbol>
+  <symbol id="cards" viewBox="0 0 84 80">
+    <g stroke="#211f25" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="10" y="13" width="44" height="55" rx="5" transform="rotate(-16 32 41)" fill="#211f25"/>
+      <rect x="10" y="10" width="44" height="55" rx="5" transform="rotate(-16 32 41)" fill="#ffda59"/>
+      <g transform="rotate(12 49 40)">
+        <rect x="30" y="13" width="42" height="56" rx="5" fill="#211f25"/>
+        <rect x="27" y="10" width="42" height="56" rx="5" fill="#fffcf6"/>
+        <path d="m48 22 4 10 11 1-8 8 2 11-9-5-10 5 2-11-8-8 11-1Z" fill="#ffdb57"/>
+      </g>
+    </g>
+  </symbol>
+  <symbol id="chat" viewBox="0 0 84 80">
+    <g stroke="#211f25" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M54 31c14 0 24 7 24 19 0 7-3 11-8 14l2 9-12-5c-19 3-29-7-29-18s10-19 23-19Z" fill="#ffa68d"/>
+      <path d="M36 10C18 10 6 19 6 34c0 8 3 13 10 18l-3 12 16-8c22 2 36-10 36-24 0-13-12-22-29-22Z" fill="#211f25"/>
+      <path d="M35 7C17 7 5 16 5 31c0 8 3 13 10 18l-3 12 16-8c22 2 35-9 35-24C63 16 51 7 35 7Z" fill="#fffcf6"/>
+      <path d="M34 16q1 12 14 13-11 2-14 15-2-13-15-14 13-3 15-14Z" fill="#ffa68d"/>
+      <path d="M63 14l5-8m1 14 10-3"/>
+    </g>
+  </symbol>
+</svg>

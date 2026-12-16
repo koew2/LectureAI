@@ -1,0 +1,3 @@
+# The browser verifies the byte-for-byte integrity of these vendor resources.
+swagger-ui-5.36.0/* -text
+redoc-2.5.3/* -text
