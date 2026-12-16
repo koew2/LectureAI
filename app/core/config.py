@@ -1,8 +1,10 @@
 """Validated configuration; credentials are supplied by the environment."""
 
 from functools import lru_cache
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import EmailStr, Field, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -38,6 +40,7 @@ class Settings(BaseSettings):
     chat_requests_per_minute: int = Field(default=20, ge=1, le=10000)
     uploads_per_hour: int = Field(default=10, ge=1, le=10000)
     ai_provider: Literal["openai", "deepseek", "orcarouter", "openrouter"] = "openai"
+    ai_base_url: str = ""
     ai_model: str = ""
     openai_api_key: SecretStr = SecretStr("")
     deepseek_api_key: SecretStr = SecretStr("")
@@ -51,6 +54,35 @@ class Settings(BaseSettings):
     whisper_device: Literal["cpu", "cuda", "auto"] = "cpu"
     whisper_compute_type: str = "int8"
     whisper_language: str = ""
+    lecture_stall_seconds: int = Field(default=300, ge=1, le=86400)
+    lecture_watch_interval_seconds: int = Field(default=30, ge=1, le=3600)
+    lecture_recovery_limit: int = Field(default=6, ge=1, le=50)
+
+    @field_validator("ai_base_url")
+    @classmethod
+    def validate_ai_base_url(cls, value: str) -> str:
+        """Only a local model may override the selected provider's endpoint."""
+        value = value.strip()
+        if not value:
+            return ""
+        url = urlsplit(value)
+        if (
+            url.scheme not in {"http", "https"}
+            or not url.hostname
+            or url.username is not None
+            or url.query
+            or url.fragment
+            or "%" in url.hostname
+            or url.port == 0
+        ):
+            raise ValueError("AI_BASE_URL must be a local HTTP(S) endpoint")
+        # Pin localhost to loopback and rebuild the authority from validated components.
+        host = ip_address("127.0.0.1" if url.hostname == "localhost" else url.hostname)
+        if not host.is_loopback:
+            raise ValueError("AI_BASE_URL must point to loopback")
+        address = f"[{host}]" if host.version == 6 else str(host)
+        port = f":{url.port}" if url.port is not None else ""
+        return f"{url.scheme}://{address}{port}{url.path.rstrip('/')}"
 
     @field_validator("jwt_secret")
     @classmethod

@@ -1,7 +1,12 @@
+import { canExportVtt, clock, exportText, fillLanguages, languageName, limitText } from "./lecture-tools.js";
+
 const byId = (id) => document.getElementById(id);
 const apiRoot = "/api/v1";
 const pageSize = 30;
-const states = { pending: "В очереди", processing: "Обрабатывается", completed: "Готово", failed: "Ошибка" };
+const states = {
+  pending: "В очереди", processing: "Обрабатывается", needs_review: "Проверь язык",
+  completed: "Готово", failed: "Ошибка",
+};
 const errors = {
   400: "Проверь введённые данные или выбранный файл.", 401: "Войди в аккаунт ещё раз.",
   404: "Лекция не найдена.", 409: "Запрос сейчас недоступен.",
@@ -20,6 +25,32 @@ const emailCode = byId("email-code");
 const fileInput = byId("audio-file");
 const chatByLecture = new Map();
 const motionPreference = matchMedia("(prefers-reduced-motion: no-preference)");
+const menuButton = byId("menu-button");
+const navigation = byId("navigation");
+
+function setMenu(open) {
+  if (navigation.classList.contains("is-open") === open) return;
+  menuButton.setAttribute("aria-expanded", String(open));
+  navigation.classList.toggle("is-open", open);
+}
+
+menuButton.addEventListener("click", () => {
+  const open = !navigation.classList.contains("is-open");
+  setMenu(open);
+  if (open) navigation.querySelector("a").focus();
+});
+document.addEventListener("click", (event) => {
+  if (!menuButton.contains(event.target)) setMenu(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && navigation.classList.contains("is-open")) {
+    setMenu(false);
+    menuButton.focus();
+  }
+});
+document.addEventListener("focusin", (event) => {
+  if (!navigation.contains(event.target) && event.target !== menuButton) setMenu(false);
+});
 
 if ("IntersectionObserver" in window && motionPreference.matches) {
   const sections = new IntersectionObserver((entries, observer) => {
@@ -31,81 +62,6 @@ if ("IntersectionObserver" in window && motionPreference.matches) {
   });
   for (const section of document.querySelectorAll("main > .section, .site-footer")) {
     sections.observe(section);
-  }
-}
-
-const previewStage = document.querySelector(".preview-stage");
-if (previewStage) {
-  let tiltFrame = 0;
-
-  function resetPreviewTilt() {
-    cancelAnimationFrame(tiltFrame);
-    previewStage.style.removeProperty("--preview-tilt-x");
-    previewStage.style.removeProperty("--preview-tilt-y");
-  }
-
-  previewStage.addEventListener("pointermove", ({ pointerType, clientX, clientY }) => {
-    if (pointerType !== "mouse" || !motionPreference.matches) return;
-    cancelAnimationFrame(tiltFrame);
-    tiltFrame = requestAnimationFrame(() => {
-      const { left, top, width, height } = previewStage.getBoundingClientRect();
-      if (!width || !height) return;
-      const x = (clientX - left) / width - .5;
-      const y = (clientY - top) / height - .5;
-      previewStage.style.setProperty("--preview-tilt-x", `${-y * 14}deg`);
-      previewStage.style.setProperty("--preview-tilt-y", `${x * 14}deg`);
-    });
-  });
-  previewStage.addEventListener("pointerleave", resetPreviewTilt);
-  previewStage.addEventListener("pointercancel", resetPreviewTilt);
-  motionPreference.addEventListener("change", resetPreviewTilt);
-}
-
-const heroVideo = byId("hero-video");
-const heroVideoToggle = byId("hero-video-toggle");
-if (heroVideo && heroVideoToggle) {
-  let inViewport = !("IntersectionObserver" in window);
-  let pausedByUser = false;
-  heroVideo.muted = true;
-
-  function syncHeroVideo() {
-    if (!inViewport || document.hidden || !motionPreference.matches || pausedByUser) {
-      heroVideo.pause();
-      return;
-    }
-    if (heroVideo.error || !heroVideo.paused) return;
-    if (!heroVideo.hasAttribute("src")) heroVideo.src = heroVideo.dataset.src;
-    void heroVideo.play().catch((error) => {
-      if (error.name === "NotAllowedError") heroVideoToggle.hidden = false;
-    });
-  }
-
-  heroVideo.addEventListener("playing", () => {
-    heroVideo.parentElement.classList.add("is-visible");
-    heroVideoToggle.textContent = "Пауза видео";
-    heroVideoToggle.hidden = false;
-  });
-  heroVideo.addEventListener("pause", () => {
-    heroVideoToggle.textContent = "Включить видео";
-  });
-  heroVideo.addEventListener("error", () => {
-    heroVideo.parentElement.classList.remove("is-visible");
-    heroVideoToggle.hidden = true;
-  });
-  heroVideoToggle.addEventListener("click", () => {
-    pausedByUser = !heroVideo.paused;
-    syncHeroVideo();
-  });
-  motionPreference.addEventListener("change", syncHeroVideo);
-  document.addEventListener("visibilitychange", syncHeroVideo);
-  if ("IntersectionObserver" in window) {
-    const heroVisibility = new IntersectionObserver(([entry]) => {
-      inViewport = entry.isIntersecting;
-      syncHeroVideo();
-    });
-    heroVisibility.observe(heroVideo.closest(".hero"));
-  } else {
-    syncHeroVideo();
   }
 }
 
@@ -158,6 +114,7 @@ async function request(path, options = {}, token) {
   if (!response.ok) {
     const error = new Error(errors[response.status] || "Не удалось выполнить запрос. Попробуй ещё раз.");
     error.status = response.status;
+    error.retryAfter = Number(response.headers.get("Retry-After")) || 0;
     if (response.headers.get("content-type")?.includes("application/json")) {
       error.detail = (await response.json().catch(() => null))?.detail;
     }
@@ -166,21 +123,37 @@ async function request(path, options = {}, token) {
   return response.status === 204 ? null : response.json();
 }
 
+const browserHeaders = { "X-EduFlow-Browser": "1" };
+const browserPost = { method: "POST", headers: browserHeaders };
+const sessionEventKey = "lectureai-session-event";
+const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel(sessionEventKey) : null;
+let sessionRevision = 0;
+let logoutPending = false;
+let resendAt = 0;
+let resendEmail = "";
+let resendTimer;
+
+function timedAccess(pair) {
+  return { ...pair, expiresAt: Date.now() + pair.expires_in * 1000 };
+}
+
 async function renew(current, access) {
   if (session !== current || loggingOut) throw new Error(errors[401]);
   if (current.access_token !== access) return;
   if (!refreshInFlight) {
-    refreshInFlight = request("/auth/refresh", json({ refresh_token: current.refresh_token }))
+    const operation = request("/auth/session", browserPost)
       .then((pair) => {
         if (session !== current) return;
-        Object.assign(current, pair);
+        if (!pair || pair.user_id !== current.user_id) {
+          setSession(pair ? timedAccess(pair) : null);
+          notice("session-notice", pair ? "В другой вкладке сменился аккаунт." : errors[401], true);
+          return;
+        }
+        Object.assign(current, timedAccess(pair));
         updateAdminControls(pair.is_admin);
       })
-      .catch((error) => {
-        if (error.status === 401 && session === current) setSession(null);
-        throw error;
-      })
-      .finally(() => { refreshInFlight = null; });
+      .finally(() => { if (refreshInFlight === operation) refreshInFlight = null; });
+    refreshInFlight = operation;
   }
   await refreshInFlight;
   if (session !== current || loggingOut) throw new Error(errors[401]);
@@ -189,12 +162,18 @@ async function renew(current, access) {
 async function authorized(path, options) {
   const current = session;
   if (!current || loggingOut) throw new Error(errors[401]);
+  // FastAPI can consume the whole multipart body before it evaluates credentials.
+  const upload = options?.body instanceof FormData;
+  if (current.expiresAt <= Date.now() + (upload ? 30000 : 5000)) {
+    await renew(current, current.access_token);
+  }
   const access = current.access_token;
   try {
     return await request(path, options, access);
   } catch (error) {
     if (error.status !== 401) throw error;
     await renew(current, access);
+    if (upload) throw new Error("Сеанс обновлён. Подтверди отправку записи ещё раз.");
     return request(path, options, current.access_token);
   }
 }
@@ -205,12 +184,17 @@ function updateAdminControls(isAdmin) {
 }
 
 function setSession(value) {
+  sessionRevision++;
+  refreshInFlight = null;
   session = value;
   updateAdminControls(value?.is_admin);
   byId("guest-panel").hidden = !!value;
   byId("study-panel").hidden = !value;
   byId("account").textContent = value ? "Выйти" : "Войти";
   byId("header-register").hidden = !!value;
+  byId("header-library").hidden = !value;
+  byId("menu-account").textContent = value ? "Выйти" : "Создать аккаунт";
+  byId("menu-account").hidden = logoutPending;
   lectures = [];
   libraryOffset = 0;
   hasMore = false;
@@ -218,6 +202,7 @@ function setSession(value) {
   activeLecture = null;
   clearTimeout(pollTimer);
   chatByLecture.clear();
+  resetLectureExtras();
   byId("lecture-result").hidden = true;
   byId("lecture-content").hidden = true;
   for (const id of ["lecture-title", "summary-content", "key-points", "transcript-content", "card-question", "card-answer", "chat-log"]) {
@@ -241,7 +226,10 @@ function authMode(create) {
   verifyForm.hidden = true;
   verifyForm.reset();
   byId("auth-title").textContent = create ? "Создать аккаунт" : "Войти";
+  byId("auth-hint").hidden = create;
   byId("auth-submit").textContent = create ? "Получить код" : "Войти";
+  byId("resume-code").hidden = !create;
+  clearTimeout(resendTimer);
   byId("switch-auth").textContent = create ? "Уже есть аккаунт? Войти" : "Создать аккаунт";
   password.autocomplete = create ? "new-password" : "current-password";
   password.minLength = create ? 10 : 1;
@@ -278,6 +266,22 @@ function setAuthBusy(busy) {
   for (const control of authDialog.querySelectorAll("button, input")) {
     control.disabled = busy || (!registration && (control === confirmation || control === username));
   }
+  if (pendingRegistration) updateResendTime();
+}
+
+function updateResendTime() {
+  clearTimeout(resendTimer);
+  if (!pendingRegistration) return;
+  const button = byId("resend-code");
+  const seconds = resendEmail === pendingRegistration.email ? Math.ceil((resendAt - Date.now()) / 1000) : 0;
+  button.disabled = authBusy || seconds > 0;
+  button.textContent = seconds > 0 ? `Повторная отправка через ${seconds} с` : "Отправить код ещё раз";
+  if (seconds > 0) resendTimer = setTimeout(updateResendTime, 1000);
+}
+
+function postponeResend(email, seconds = 60) {
+  resendEmail = email;
+  resendAt = Date.now() + seconds * 1000;
 }
 
 function showVerification(email) {
@@ -285,51 +289,136 @@ function showVerification(email) {
   verifyForm.hidden = false;
   byId("auth-title").textContent = "Подтвердить почту";
   byId("switch-auth").textContent = "Изменить данные регистрации";
-  byId("code-destination").textContent = `Код отправлен на ${email}. Он действует 10 минут.`;
+  byId("code-destination").textContent = `Введи код из письма для ${email}. Он действует 10 минут с момента отправки.`;
   verifyForm.reset();
   notice("verify-notice");
 }
 
 async function login(email, secret) {
   const pair = await request("/auth/login", {
-    method: "POST", body: new URLSearchParams({ username: email, password: secret }),
+    ...browserPost, body: new URLSearchParams({ username: email, password: secret }),
   });
-  setSession(pair);
+  setSession(timedAccess(pair));
+  announceSession("login");
+  notice("session-notice");
   authDialog.close();
   location.hash = "workspace";
   fileInput.focus({ preventScroll: true });
 }
 
 function showAuth(create = false) {
+  if (loggingOut || logoutPending) {
+    void finishLogout();
+    return;
+  }
   authMode(create);
   authDialog.showModal();
 }
 
-async function onAccount() {
-  if (loggingOut) return;
-  if (!session) {
-    showAuth();
-    return;
-  }
-  const current = session;
-  const button = byId("account");
-  loggingOut = true;
-  button.disabled = true;
+// Only state changes are shared. Access tokens stay in memory and the session cookie
+// is HttpOnly. A pending sign-out must survive reloading while connectivity is lost.
+function announceSession(action) {
   try {
-    await refreshInFlight?.catch(() => {});
-    await request("/auth/logout", json({ refresh_token: current.refresh_token }));
-    if (session === current) setSession(null);
-  } catch (error) {
-    if (error.status === 401 && session === current) setSession(null);
-    else if (session === current) notice("library-notice", error.message, true);
+    localStorage.setItem(sessionEventKey, action + ":" + Date.now());
+  } catch {
+    // BroadcastChannel still synchronizes open tabs when storage is disabled.
+  }
+  sessionChannel?.postMessage(action);
+}
+
+function readPendingLogout() {
+  try { return localStorage.getItem(sessionEventKey)?.startsWith("pending:") === true; }
+  catch { return logoutPending; }
+}
+
+function hideSession(pending) {
+  logoutPending = pending;
+  if (authDialog.open) authDialog.close();
+  setSession(null);
+  username.value = byId("email").value = "";
+  byId("header-register").hidden = pending;
+  byId("account").textContent = pending ? "Повторить выход" : "Войти";
+  notice("session-notice", pending ? "Личные данные скрыты. Сервер ещё не подтвердил выход." : "", pending);
+}
+
+async function finishLogout() {
+  if (loggingOut) return;
+  loggingOut = true;
+  hideSession(true);
+  announceSession("pending");
+  byId("account").disabled = true;
+  const revision = sessionRevision;
+  try {
+    await request("/auth/logout", browserPost);
+    if (revision !== sessionRevision) return;
+    hideSession(false);
+    announceSession("logout");
+  } catch {
+    if (revision === sessionRevision) {
+      notice("session-notice", "Личные данные скрыты. Сервер не подтвердил выход. Проверь связь и повтори выход.", true);
+    }
   } finally {
     loggingOut = false;
-    button.disabled = false;
+    byId("account").disabled = false;
   }
 }
 
-byId("account").addEventListener("click", onAccount);
+function retryLogout() {
+  // Every tab receives "online". Let one finish first, then recheck the marker.
+  const retry = () => {
+    if (readPendingLogout()) return finishLogout();
+    if (logoutPending) hideSession(false);
+  };
+  return navigator.locks ? navigator.locks.request(sessionEventKey, retry) : retry();
+}
+
+async function restoreSession() {
+  if (readPendingLogout()) return retryLogout();
+  const revision = ++sessionRevision;
+  try {
+    const pair = await request("/auth/session", browserPost);
+    if (revision !== sessionRevision || loggingOut) return;
+    logoutPending = false;
+    if (pair && authDialog.open) authDialog.close();
+    setSession(pair ? timedAccess(pair) : null);
+    notice("session-notice");
+  } catch {
+    if (revision === sessionRevision) {
+      notice("session-notice", "Не удалось проверить сеанс. Проверь подключение и обнови страницу.", true);
+    }
+  }
+}
+
+function syncSession(action) {
+  if (action === "login") {
+    hideSession(false);
+    void restoreSession();
+  } else if (action === "pending" && logoutPending) {
+    return;
+  } else if (action === "pending" || action === "logout") {
+    hideSession(action === "pending");
+  }
+}
+
+if (sessionChannel) {
+  sessionChannel.addEventListener("message", (event) => syncSession(event.data));
+} else {
+  window.addEventListener("storage", (event) => {
+    if (event.key === sessionEventKey) syncSession(event.newValue?.split(":")[0]);
+  });
+}
+window.addEventListener("online", () => { if (logoutPending) void retryLogout(); });
+window.addEventListener("pageshow", (event) => { if (event.persisted) void restoreSession(); });
+queueMicrotask(restoreSession);
+byId("account").addEventListener("click", () => {
+  if (session || logoutPending) void finishLogout();
+  else showAuth();
+});
 byId("header-register").addEventListener("click", () => showAuth(true));
+byId("menu-account").addEventListener("click", () => {
+  if (session) void finishLogout();
+  else showAuth(true);
+});
 
 function closeAdminWindow() {
   adminWindow?.close();
@@ -381,19 +470,31 @@ byId("start-lecture").addEventListener("click", (event) => {
   event.preventDefault();
   showAuth();
 });
-byId("switch-auth").addEventListener("click", () => authMode(!!pendingRegistration || !registration));
+byId("switch-auth").addEventListener("click", () => {
+  authMode(!!pendingRegistration || !registration);
+  authDialog.scrollTop = 0;
+  (registration ? username : byId("email")).focus();
+});
 byId("close-auth").addEventListener("click", () => authDialog.close());
 authDialog.addEventListener("cancel", (event) => {
   if (authBusy) event.preventDefault();
 });
 authDialog.addEventListener("close", () => {
+  clearTimeout(resendTimer);
+  if (!pendingRegistration || session) username.value = "";
   pendingRegistration = null;
   password.value = confirmation.value = emailCode.value = "";
-  username.value = "";
   resetPasswordVisibility();
 });
 authForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  await submitAuth(false);
+});
+byId("resume-code").addEventListener("click", () => {
+  if (registration && authForm.reportValidity()) void submitAuth(true);
+});
+
+async function submitAuth(resume) {
   if (authBusy) return;
   const email = byId("email").value.trim();
   const secret = password.value;
@@ -414,7 +515,10 @@ authForm.addEventListener("submit", async (event) => {
   try {
     if (creating) {
       const details = { email, username: displayName, password: secret, password_confirmation: confirmation.value };
-      await request("/auth/register", json(details));
+      if (!resume) {
+        await request("/auth/register", json(details));
+        postponeResend(email);
+      }
       pendingRegistration = details;
       password.value = confirmation.value = "";
       resetPasswordVisibility();
@@ -427,12 +531,17 @@ authForm.addEventListener("submit", async (event) => {
     if (error.status === 401) message = "Проверь почту и пароль.";
     if (creating && error.status === 409) message = "Аккаунт с этой почтой уже существует. Войди в него.";
     if (creating && error.status === 503) message = "Не удалось отправить письмо. Попробуй ещё раз позже.";
+    if (creating && error.status === 429) {
+      const seconds = error.retryAfter || 60;
+      postponeResend(email, seconds);
+      message = `Повтори запрос через ${seconds} с. Если письмо пришло, выбери «У меня уже есть код».`;
+    }
     notice("auth-notice", message, true);
   } finally {
     setAuthBusy(false);
     if (pendingRegistration) emailCode.focus();
   }
-});
+}
 
 verifyForm.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -463,14 +572,137 @@ byId("resend-code").addEventListener("click", async () => {
   notice("verify-notice", "Отправляем код…");
   try {
     await request("/auth/register", json(pendingRegistration));
+    postponeResend(pendingRegistration.email);
     emailCode.value = "";
     notice("verify-notice", "Отправили новый код. Используй последнее письмо.");
   } catch (error) {
-    notice("verify-notice", error.status === 429 ? "Подожди минуту между запросами кода." : error.message, true);
+    if (error.status === 429) postponeResend(pendingRegistration.email, error.retryAfter || 60);
+    const message = error.status === 503
+      ? "Не удалось отправить новое письмо. Если прежний код ещё действует, введи его."
+      : error.message;
+    notice("verify-notice", message, true);
   } finally {
     setAuthBusy(false);
     emailCode.focus();
   }
+});
+
+let uploadOptions = null;
+let retryingId = null;
+
+async function loadOptions() {
+  try {
+    const options = await request("/lecture-options");
+    const select = byId("upload-language");
+    const value = select.value === "auto" ? options.default_language : select.value;
+    fillLanguages(select, options.languages, value, options.default_language);
+    uploadOptions = options;
+    byId("upload-limits").textContent = limitText(options);
+    byId("format-limits").textContent = limitText(options) + " ";
+    byId("ai-disclosure").textContent = options.local_ai
+      ? "Конспект, карточки и ответы создаёт ИИ."
+      : "Для конспекта, карточек и ответов на вопросы фрагменты расшифровки передаются внешнему ИИ.";
+    if (activeLecture) {
+      const picker = byId("retry-language");
+      if (picker.options.length) {
+        fillLanguages(picker, options.languages, picker.value);
+      }
+      renderLectureActions(activeLecture);
+    }
+  } catch {
+    byId("upload-limits").textContent = "Не удалось получить ограничения. Проверь подключение.";
+  }
+}
+void loadOptions();
+window.addEventListener("online", () => { if (!uploadOptions) void loadOptions(); });
+
+function resetLectureExtras() {
+  // Clear everything tied to the previous account, including hidden previews.
+  retryingId = null;
+  byId("lecture-actions").hidden = true;
+  byId("language-picker").open = false;
+  byId("retry-language").replaceChildren();
+  byId("language-info").textContent = byId("review-sample").textContent = "";
+  byId("card-count").textContent = "";
+  preferredTab = "summary";
+  notice("retry-notice");
+}
+
+function renderLectureActions(lecture) {
+  const review = lecture.status === "needs_review";
+  const failed = lecture.status === "failed";
+  const busy = retryingId === lecture.id;
+  const hasText = !!lecture.transcription?.clean_text;
+  const language = lecture.detected_language || lecture.language;
+  const info = byId("language-info");
+  info.hidden = !hasText || !language || language === "auto";
+  if (!info.hidden) {
+    const probability = lecture.language_probability;
+    info.textContent = languageName(language) + (probability == null
+      ? " · язык записи" : " · уверенность распознавания " + Math.round(probability * 100) + "%");
+  }
+  byId("lecture-actions").hidden = isProcessing(lecture);
+  byId("review-preview").hidden = !review;
+  const sample = lecture.transcription?.clean_text || "";
+  byId("review-sample").textContent = review ? sample.slice(0, 300) + (sample.length > 300 ? "…" : "") : "";
+  byId("confirm-language").hidden = !review;
+  const retry = byId("retry-lecture");
+  retry.hidden = !failed;
+  retry.textContent = lecture.requested_language ? "Повторить распознавание"
+    : hasText ? "Создать конспект заново" : "Повторить обработку";
+  const picker = byId("language-picker");
+  const select = byId("retry-language");
+  const selected = lecture.requested_language || language || "auto";
+  if (picker.dataset.lecture !== lecture.id || !picker.open || !select.options.length) {
+    fillLanguages(select, uploadOptions?.languages || [], selected);
+    picker.open = review;
+    picker.dataset.lecture = lecture.id;
+  }
+  for (const control of byId("lecture-actions").querySelectorAll("button, select")) {
+    control.disabled = busy;
+  }
+}
+
+async function retryLecture(action) {
+  const current = session;
+  const id = activeId;
+  if (!id || !current || retryingId === id || !activeLecture || isProcessing(activeLecture)) return;
+  retryingId = id;
+  renderLectureActions(activeLecture);
+  notice("retry-notice", "Передаём задание на обработку…");
+  try {
+    await authorized("/lectures/" + id + "/retry", json(action));
+    if (current !== session) return;
+    if (action.language && chatByLecture.has(id)) {
+      const draft = getChat(id).question;
+      chatByLecture.delete(id);
+      getChat(id).question = draft;
+    }
+    void loadLibrary();
+    if (activeId !== id) return;
+    cardIndex = 0;
+    byId("language-picker").open = false;
+    byId("lecture-actions").hidden = true;
+    notice("retry-notice");
+    preferredTab = "summary";
+    await loadLecture();
+  } catch (error) {
+    if (current !== session || activeId !== id) return;
+    if (error.status === 409) { notice("retry-notice"); await loadLecture(); }
+    else notice("retry-notice", error.message, true);
+  } finally {
+    if (current === session && retryingId === id) {
+      retryingId = null;
+      if (activeId === id && activeLecture) renderLectureActions(activeLecture);
+    }
+  }
+}
+
+byId("retry-lecture").addEventListener("click", () => retryLecture({}));
+byId("confirm-language").addEventListener("click", () => retryLecture({ confirm_language: true }));
+byId("language-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void retryLecture({ language: byId("retry-language").value });
 });
 
 function lectureName(lecture) {
@@ -486,7 +718,7 @@ function renderLibrary() {
     if (lecture.id === activeId) row.setAttribute("aria-current", "true");
     const title = element("span");
     title.append(element("strong", lectureName(lecture)), element("small", new Date(lecture.created_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })));
-    row.append(title, element("span", states[lecture.status], `status ${lecture.status}`));
+    row.append(title, element("span", lecture.stalled ? "Задержка" : states[lecture.status], `status ${lecture.status}`));
     row.addEventListener("click", () => openLecture(lecture.id));
     const item = element("li");
     item.append(row);
@@ -541,40 +773,41 @@ byId("upload-form").addEventListener("submit", async (event) => {
     notice("upload-notice", "Выбери непустой файл MP3, WAV или M4A.", true);
     return;
   }
+  if (uploadOptions && file.size > uploadOptions.max_upload_bytes) {
+    notice("upload-notice", "Запись слишком большая. " + limitText(uploadOptions), true);
+    return;
+  }
   const data = new FormData();
+  data.set("language", byId("upload-language").value);
   data.set("file", file);
   const submit = event.currentTarget.querySelector('button[type="submit"]');
-  submit.disabled = fileInput.disabled = true;
+  submit.disabled = fileInput.disabled = byId("upload-language").disabled = true;
   notice("upload-notice", "Отправляем запись…");
   try {
     const result = await authorized("/lectures/upload", { method: "POST", body: data });
     if (session !== current) return;
     fileInput.value = "";
-    notice("upload-notice", "Запись добавлена в библиотеку.");
+    notice("upload-notice", "Запись добавлена в библиотеку. О результате обработки сообщим по почте.");
     void loadLibrary();
     openLecture(result.id, file.name);
   } catch (error) {
     if (session !== current) return;
-    const failedLectureId = error.detail?.lecture_id;
-    if (error.status === 503 && typeof failedLectureId === "string") {
-      notice("upload-notice", "Очередь обработки недоступна. Попробуй загрузить запись позже.", true);
-      void loadLibrary();
-      openLecture(failedLectureId, file.name);
-    } else if (error.status === 409) {
-      notice("upload-notice", "Лимит хранения аудио в аккаунте исчерпан.", true);
-    } else if (error.status === 507) {
-      notice("upload-notice", "На сервере мало места. Попробуй загрузить запись позже.", true);
-    } else {
-      notice("upload-notice", error.message, true);
-    }
+    const message = {
+      409: "Лимит хранения аудио в аккаунте исчерпан.",
+      507: "На сервере мало места. Попробуй загрузить запись позже.",
+    }[error.status];
+    notice("upload-notice", message || error.message, true);
   } finally {
-    submit.disabled = fileInput.disabled = false;
+    submit.disabled = fileInput.disabled = byId("upload-language").disabled = false;
   }
 });
 
 function openLecture(id, filename) {
   activeId = id;
   activeLecture = null;
+  byId("lecture-actions").hidden = true;
+  byId("language-picker").open = false;
+  notice("retry-notice");
   cardIndex = 0;
   byId("chat-form").reset();
   byId("question").value = chatByLecture.get(id)?.question || "";
@@ -608,14 +841,17 @@ async function loadLecture() {
   try {
     const data = await authorized(`/lectures/${id}`);
     if (session !== current || run !== detailRequest) return;
-    const previousStatus = activeLecture?.status;
+    const previous = activeLecture;
     activeLecture = data;
     lectures = lectures.map((item) => item.id === id ? data : item);
     renderLibrary();
     byId("lecture-title").textContent = lectureName(data);
     notice("lecture-notice", statusText(data), data.status === "failed");
-    if (data.status === "completed" && previousStatus !== "completed") renderResults(data);
-    if (isProcessing(data)) pollTimer = setTimeout(loadLecture, 3500);
+    renderLectureActions(data);
+    const changed = !previous || previous.status !== data.status || previous.updated_at !== data.updated_at;
+    if (!data.transcription) byId("lecture-content").hidden = true;
+    else if (changed || !previous?.transcription) renderResults(data);
+    if (isProcessing(data)) pollTimer = setTimeout(loadLecture, data.stalled ? 15000 : 3500);
   } catch (error) {
     if (session !== current || run !== detailRequest) return;
     if (loggingOut) {
@@ -635,24 +871,35 @@ async function loadLecture() {
 }
 
 function statusText(lecture) {
+  if (lecture.stalled) return "Обработка задерживается. Запись сохранена. Мы проверим статус автоматически.";
   if (lecture.status === "pending") return "В очереди. Статус обновляется автоматически.";
-  if (lecture.status === "processing") return "Запись обрабатывается. Статус обновляется автоматически.";
+  if (lecture.status === "processing") {
+    if (lecture.requested_language) return "Распознаём запись заново. Предыдущий текст пока доступен.";
+    if (lecture.transcription) return "Текст уже можно скачать. Готовим конспект и карточки…";
+    return "Распознаём речь. Статус обновляется автоматически.";
+  }
+  if (lecture.status === "needs_review") {
+    return "Не удалось уверенно определить язык. Проверь текст перед созданием конспекта.";
+  }
   if (lecture.status === "failed") {
-    if (lecture.error_message?.startsWith("AI output limit")) return "Расшифровка прошла, но ответ AI для конспекта оборвался. Попробуй загрузить запись ещё раз.";
-    if (lecture.error_message?.startsWith("AI processing")) return "Расшифровка прошла, но AI не смог создать конспект. Попробуй загрузить запись ещё раз.";
-    if (lecture.error_message?.startsWith("Task queue")) return "Очередь обработки недоступна. Попробуй загрузить запись позже.";
-    if (lecture.error_message === "No speech was detected in the recording") return "В записи не обнаружена речь. Проверь звук и попробуй ещё раз.";
-    if (lecture.error_message === "Audio duration exceeds the configured limit or is invalid") return "Длительность записи превышает лимит или её не удалось определить.";
-    if (["Unable to decode the audio file", "File contents do not match a supported audio format"].includes(lecture.error_message)) return "Не удалось прочитать запись. Проверь файл и попробуй ещё раз.";
-    return "Не удалось обработать запись. Попробуй загрузить её ещё раз позже.";
+    const error = lecture.error_message || "";
+    if (error.startsWith("Task queue")) return "Очередь недоступна. Запись сохранена, обработку можно запустить снова.";
+    if (error === "No speech was detected in the recording") return "В записи не обнаружена речь. Проверь звук и попробуй ещё раз.";
+    if (error === "Audio duration exceeds the configured limit or is invalid") return "Длительность записи превышает лимит или её не удалось определить.";
+    if (error === "The selected language is unavailable for this speech model") return "Модель не поддерживает выбранный язык. Выбери другой язык записи.";
+    if (["Unable to decode the audio file", "File contents do not match a supported audio format"].includes(error)) return "Не удалось прочитать запись. Проверь файл и попробуй ещё раз.";
+    if (lecture.transcription && !lecture.requested_language) {
+      return "Конспект не готов. Расшифровка сохранена. Её можно скачать или повторить создание конспекта.";
+    }
+    return "Не удалось обработать запись. Повтори обработку позже или измени язык.";
   }
   return lecture.duration == null ? "Готово" : `Готово · ${clock(lecture.duration)}`;
 }
 
 byId("refresh-lecture").addEventListener("click", loadLecture);
 
-function selectTab(name) {
-  preferredTab = name;
+function selectTab(name, remember = true) {
+  if (remember) preferredTab = name;
   for (const button of tabs) {
     const selected = button.dataset.tab === name;
     button.tabIndex = selected ? 0 : -1;
@@ -661,31 +908,29 @@ function selectTab(name) {
   }
 }
 
-for (const [index, tab] of tabs.entries()) {
+for (const tab of tabs) {
   tab.addEventListener("click", () => selectTab(tab.dataset.tab));
   tab.addEventListener("keydown", (event) => {
-    const keys = { ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 };
+    const available = tabs.filter((button) => !button.hidden);
+    const index = available.indexOf(tab);
+    const size = available.length;
+    const keys = { ArrowLeft: (index + size - 1) % size, ArrowRight: (index + 1) % size, Home: 0, End: size - 1 };
     if (!Object.hasOwn(keys, event.key)) return;
     event.preventDefault();
-    const next = tabs[keys[event.key]];
+    const next = available[keys[event.key]];
     selectTab(next.dataset.tab);
     next.focus();
   });
 }
 for (const link of document.querySelectorAll("[data-result-view]")) {
   link.addEventListener("click", (event) => {
-    selectTab(link.dataset.resultView);
-    if (!activeLecture || activeLecture.status !== "completed") return;
+    const view = link.dataset.resultView;
+    if (!activeLecture?.transcription || byId(`tab-${view}`).hidden) return;
+    selectTab(view);
     event.preventDefault();
     location.hash = "lecture-result";
-    byId(`tab-${preferredTab}`).focus({ preventScroll: true });
+    byId(`tab-${view}`).focus({ preventScroll: true });
   });
-}
-
-function clock(value) {
-  const seconds = Math.max(0, Math.floor(Number(value) || 0));
-  const minutes = Math.floor(seconds / 60);
-  return `${String(minutes).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 function renderMarkdown(target, source) {
@@ -720,35 +965,55 @@ function addFormattedText(node, text) {
 
 function renderResults(lecture) {
   const summary = lecture.summary;
-  renderMarkdown(byId("summary-content"), summary?.structured_markdown || "Конспект пока отсутствует.");
-  byId("key-points").replaceChildren(...(summary?.key_points_json || []).map((point) => element("li", point)));
+  const ready = !!summary && lecture.status === "completed";
   const transcript = lecture.transcription;
-  const segments = (transcript?.timestamps_json || []).map((part) => {
+  const tabList = byId("tab-transcript").parentElement;
+  byId("previous-notes").hidden = !summary || ready;
+  tabList.classList.toggle("transcript-only", !summary);
+  for (const tab of tabs) {
+    tab.hidden = tab.dataset.tab === "chat" ? !ready : !summary && tab.dataset.tab !== "transcript";
+  }
+  if (summary) {
+    renderMarkdown(byId("summary-content"), summary.structured_markdown);
+    byId("key-points").replaceChildren(...summary.key_points_json.map((point) => element("li", point)));
+    renderCard();
+    if (ready) renderChat();
+  }
+  const parts = transcript.timestamps_json || [];
+  const segments = parts.map((part) => {
     const row = element("div", undefined, "segment");
     row.append(element("time", clock(part.start)), element("p", part.text));
     return row;
   });
-  byId("transcript-content").replaceChildren(...(segments.length ? segments : [element("p", transcript?.clean_text || "Расшифровка пока отсутствует.")]));
-  byId("download-transcript").disabled = !transcript?.clean_text;
-  byId("chat-form").hidden = !transcript;
-  renderCard();
-  renderChat();
-  selectTab(preferredTab);
+  byId("transcript-content").replaceChildren(...(segments.length ? segments : [element("p", transcript.clean_text)]));
+  byId("download-transcript").disabled = !transcript.clean_text;
+  byId("download-timestamps").hidden = !parts.length;
+  byId("download-vtt").hidden = !canExportVtt(parts);
+  const available = !byId(`tab-${preferredTab}`).hidden;
+  selectTab(available ? preferredTab : "transcript", available);
   byId("lecture-content").hidden = false;
 }
 
-byId("download-transcript").addEventListener("click", () => {
-  if (!activeLecture?.transcription) return;
-  const url = URL.createObjectURL(new Blob([activeLecture.transcription.clean_text], { type: "text/plain;charset=utf-8" }));
+function downloadTranscript(format) {
+  const transcript = activeLecture?.transcription;
+  if (!transcript) return;
+  const text = exportText(transcript, format);
+  const type = format === "vtt" ? "text/vtt;charset=utf-8" : "text/plain;charset=utf-8";
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const link = element("a");
   link.href = url;
-  link.download = `${lectureName(activeLecture).replace(/\.[^.]+$/, "")}.txt`;
+  const suffix = { plain: ".txt", timed: " — таймкоды.txt", vtt: ".vtt" };
+  link.download = lectureName(activeLecture).replace(/\.[^.]+$/, "") + suffix[format];
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
+}
+byId("download-transcript").addEventListener("click", () => downloadTranscript("plain"));
+byId("download-timestamps").addEventListener("click", () => downloadTranscript("timed"));
+byId("download-vtt").addEventListener("click", () => downloadTranscript("vtt"));
 
 function renderCard() {
   const cards = activeLecture?.summary?.flashcards || [];
+  if (cardIndex >= cards.length) cardIndex = 0;
   const card = cards[cardIndex];
   byId("card-count").textContent = card ? `Карточка ${cardIndex + 1} из ${cards.length}` : "";
   byId("card-question").textContent = card?.question || "Карточки пока отсутствуют.";
@@ -790,6 +1055,15 @@ function renderChat() {
   updateChatControls();
 }
 
+function getChat(id) {
+  if (!chatByLecture.has(id)) chatByLecture.set(id, { messages: [], question: "", pending: false, error: "" });
+  return chatByLecture.get(id);
+}
+
+byId("question").addEventListener("input", (event) => {
+  if (session && activeId) getChat(activeId).question = event.target.value;
+});
+
 byId("chat-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const current = session;
@@ -798,16 +1072,15 @@ byId("chat-form").addEventListener("submit", async (event) => {
   const input = byId("question");
   const question = input.value.trim();
   if (!question) { notice("chat-notice", "Напиши вопрос по лекции.", true); return; }
-  const chat = chatByLecture.get(id) || { messages: [], pending: false, error: "" };
+  const chat = getChat(id);
   if (chat.pending) return;
   chat.pending = true;
   chat.question = question;
   chat.error = "";
-  chatByLecture.set(id, chat);
   updateChatControls();
   try {
     const response = await authorized(`/lectures/${id}/chat`, json({ question }));
-    if (session !== current) return;
+    if (session !== current || chatByLecture.get(id) !== chat) return;
     chat.messages.push({ author: "Ты", text: question }, { author: "Тьютор", text: response.answer });
     chat.question = "";
     if (id === activeId) input.value = "";
@@ -815,6 +1088,6 @@ byId("chat-form").addEventListener("submit", async (event) => {
     chat.error = error.message;
   } finally {
     chat.pending = false;
-    if (session === current && id === activeId) renderChat();
+    if (session === current && id === activeId && chatByLecture.get(id) === chat) renderChat();
   }
 });

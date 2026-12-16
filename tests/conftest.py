@@ -27,6 +27,7 @@ def settings(tmp_path: Path) -> Settings:
         jwt_secret="test-only-secret-at-least-32-bytes-long",
         upload_dir=tmp_path / "uploads",
         max_upload_bytes=2048,
+        rate_limit_enabled=False,
         ai_model="test-model",
         openai_api_key="test-only-api-key",
     )

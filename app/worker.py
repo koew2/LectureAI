@@ -4,12 +4,13 @@ import asyncio
 from uuid import UUID
 
 from celery import Celery
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncConnection, async_sessionmaker
 from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 from app.db import create_database_engine
+from app.models import AudioFile, LectureStatus
 from app.services.ai import AIService
 from app.services.processing import process_lecture
 from app.services.transcription import FasterWhisperTranscriber
@@ -28,6 +29,8 @@ celery_app.conf.update(
     broker_connection_timeout=5,
     broker_transport_options={"visibility_timeout": 43200, "socket_timeout": 5},
     task_publish_retry=False,
+    # A wedged decoder cannot hold a lecture's advisory lock indefinitely.
+    task_time_limit=12 * 60 * 60,
 )
 
 
@@ -46,19 +49,39 @@ def enqueue_lecture(file_id: UUID) -> None:
     celery_app.send_task("eduflow.process_lecture", args=[str(file_id)], task_id=str(file_id))
 
 
+def lecture_lock_id(file_id: UUID) -> int:
+    return int.from_bytes(file_id.bytes[:8], byteorder="big", signed=True)
+
+
+async def _claim_lock(connection: AsyncConnection, file_id: UUID) -> bool:
+    # A student can confirm or retry while the previous task is still sending mail.
+    # Wait briefly only for a new pending attempt, never for a duplicate in progress.
+    for delay in (0, 0.25, 0.5, 1, 2, 4, 8):
+        if delay:
+            await asyncio.sleep(delay)
+        acquired = await connection.scalar(
+            text("SELECT pg_try_advisory_lock(:key)"), {"key": lecture_lock_id(file_id)}
+        )
+        if acquired:
+            await connection.commit()
+            return True
+        status = await connection.scalar(select(AudioFile.status).where(AudioFile.id == file_id))
+        await connection.commit()
+        if status != LectureStatus.pending:
+            return False
+    # The pending row retains its recovery deadline if the lock is still occupied.
+    return False
+
+
 async def run_lecture(file_id: UUID) -> None:
     settings = get_settings()
     # Celery invokes asyncio.run for each task: no pooled connections cross event loops.
     engine = create_database_engine(settings, poolclass=NullPool)
     factory = async_sessionmaker(engine, expire_on_commit=False)
-    lock_id = int.from_bytes(file_id.bytes[:8], byteorder="big", signed=True)
+    lock_id = lecture_lock_id(file_id)
     try:
         async with engine.connect() as connection:
-            acquired = await connection.scalar(
-                text("SELECT pg_try_advisory_lock(:key)"), {"key": lock_id}
-            )
-            await connection.commit()
-            if not acquired:
+            if not await _claim_lock(connection, file_id):
                 return
             try:
                 await process_lecture(

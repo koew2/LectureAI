@@ -1,8 +1,9 @@
 """ASGI application. Run with `uvicorn app.main:app`."""
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -15,9 +16,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.api import admin, auth, docs, lectures
+from app.api import admin, auth, docs, lectures, options
 from app.core.config import get_settings
 from app.db import create_session_factory
+from app.recovery import watch_lectures
 from app.services.event_log import record_event
 from app.services.rate_limit import RateLimiter, RedisCounterStore
 
@@ -68,9 +70,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             decode_responses=True,
         )
         app.state.rate_limiter = RateLimiter(RedisCounterStore(redis_client))
+    monitor = asyncio.create_task(watch_lectures(factory, settings))
     try:
         yield
     finally:
+        monitor.cancel()
+        with suppress(asyncio.CancelledError):
+            await monitor
         app.state.rate_limiter = None
         if redis_client is not None:
             await redis_client.aclose()
@@ -80,7 +86,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(
-    title="EduFlow API",
+    title="LectureAI API",
     version="0.1.0",
     description="Audio lectures → transcription, structured notes, flashcards and AI tutor.",
     lifespan=lifespan,
@@ -92,6 +98,7 @@ app.add_middleware(SafeErrorMiddleware)
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(lectures.router, prefix="/api/v1")
+app.include_router(options.router, prefix="/api/v1")
 app.include_router(docs.router)
 web_dir = Path(__file__).with_name("web")
 app.mount("/assets", StaticFiles(directory=web_dir / "assets"), name="assets")

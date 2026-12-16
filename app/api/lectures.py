@@ -1,45 +1,55 @@
 """Lecture upload, status and a context-grounded AI tutor."""
 
-import logging
 from contextlib import suppress
-from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
 from typing import Annotated
 from uuid import UUID, uuid4
 
 from anyio import CancelScope
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import select, text, update
+from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.deps import CurrentUser, SessionDep, SettingsDep, owned_lecture
 from app.api.limits import limit_chat, limit_upload
-from app.models import AudioFile, LectureProcessingResult, LectureStatus
-from app.schemas import ChatRequest, ChatResponse, LectureListItem, LectureResponse, UploadResponse
+from app.models import AudioFile, LectureStatus
+from app.recovery import is_stalled, publish, schedule_lecture
+from app.schemas import (
+    ChatRequest,
+    ChatResponse,
+    LectureListItem,
+    LectureResponse,
+    LectureRetryRequest,
+    UploadResponse,
+)
 from app.services.ai import AIService, AIUnavailable
 from app.services.event_log import add_event, record_event
-from app.services.mail import notify_lecture_owner
 from app.services.storage import (
     check_account_upload_quota,
     discard_upload,
     open_audio_upload,
     save_upload,
 )
+from app.services.transcription import SUPPORTED_LANGUAGES
 from app.worker import enqueue_lecture
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/lectures", tags=["Lectures"])
-QUEUE_ERROR = "Task queue is unavailable. Upload the file again later."
+
+
+def _validate_language(language: str) -> str:
+    if language != "auto" and language not in SUPPORTED_LANGUAGES:
+        raise HTTPException(status_code=422, detail="Unsupported transcription language")
+    return language
 
 
 @router.get("", response_model=list[LectureListItem])
 async def list_lectures(
     user: CurrentUser,
     session: SessionDep,
+    settings: SettingsDep,
     offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
-) -> list[AudioFile]:
+) -> list[LectureListItem]:
     """Return the signed-in user's lectures, newest first, without loading their results."""
     statement = (
         select(AudioFile)
@@ -48,7 +58,12 @@ async def list_lectures(
         .offset(offset)
         .limit(limit)
     )
-    return list((await session.scalars(statement)).all())
+    items = []
+    for lecture in (await session.scalars(statement)).all():
+        item = LectureListItem.model_validate(lecture)
+        item.stalled = is_stalled(lecture, settings)
+        items.append(item)
+    return items
 
 
 @router.post(
@@ -59,7 +74,7 @@ async def list_lectures(
     responses={
         409: {"description": "Account audio storage quota exceeded"},
         413: {"description": "Upload is too large"},
-        422: {"description": "Audio file is missing"},
+        422: {"description": "Missing audio file or invalid language"},
         507: {"description": "Insufficient audio storage"},
     },
     # Keep multipart documented while parsing explicitly after route dependencies.
@@ -71,7 +86,10 @@ async def list_lectures(
                     "schema": {
                         "type": "object",
                         "required": ["file"],
-                        "properties": {"file": {"type": "string", "format": "binary"}},
+                        "properties": {
+                            "file": {"type": "string", "format": "binary"},
+                            "language": {"type": "string", "maxLength": 4},
+                        },
                     }
                 }
             },
@@ -87,7 +105,8 @@ async def upload_lecture(
     path: Path | None = None
     commit_started = False
     try:
-        async with open_audio_upload(request, settings) as (file, size):
+        async with open_audio_upload(request, settings) as (file, size, language):
+            selected = _validate_language(language or settings.whisper_language or "auto")
             if session.get_bind().dialect.name == "postgresql":
                 # All API instances sharing the PostgreSQL DB share the audio volume.
                 # A transaction lock protects the reserve across accounts until commit.
@@ -103,8 +122,9 @@ async def upload_lecture(
             user_id=user_id,
             file_path=str(path),
             filename=filename,
-            status=LectureStatus.pending,
+            language=selected,
         )
+        schedule_lecture(lecture, settings)
         session.add(lecture)
         await session.flush()
         add_event(session, "lecture_uploaded", user_id=user_id, lecture_id=file_id)
@@ -131,49 +151,57 @@ async def upload_lecture(
             raise
         await record_event(session, "upload_failed", user_id=user_id, error=exc, status_code=503)
         raise HTTPException(status_code=503, detail="Unable to store lecture") from None
-    try:
-        await run_in_threadpool(enqueue_lecture, file_id)
-    except Exception as exc:
-        # A lost broker response can mean the worker already received the job.
-        failed = await session.scalar(
-            update(AudioFile)
-            .where(AudioFile.id == file_id, AudioFile.status == LectureStatus.pending)
-            .values(status=LectureStatus.failed, error_message=QUEUE_ERROR)
-            .returning(AudioFile)
-            .execution_options(populate_existing=True)
-        )
-        if failed is None:
-            current_status = await session.scalar(
-                select(AudioFile.status).where(AudioFile.id == file_id)
-            )
-            if current_status is not None:
-                return UploadResponse(id=file_id, status=current_status)
-            raise HTTPException(status_code=503, detail="Task queue is unavailable") from None
-        session.add(
-            LectureProcessingResult(
-                lecture_id=file_id,
-                successful=False,
-                error_message=QUEUE_ERROR,
-                finished_at=datetime.now(UTC),
-            )
-        )
-        add_event(
-            session, "queue_failed", user_id=user_id, lecture_id=file_id, error=exc, status_code=503
-        )
-        await session.commit()
-        await notify_lecture_owner(session, settings, failed)
-        logger.warning("Queue unavailable for lecture %s", file_id)
-        raise HTTPException(
-            status_code=503,
-            detail={"message": "Task queue is unavailable", "lecture_id": str(file_id)},
-        ) from None
-    return UploadResponse(id=file_id, status=LectureStatus.pending)
+    status = await publish(file_id, session, settings, enqueue_lecture)
+    return UploadResponse(id=file_id, status=status)
+
+
+@router.post(
+    "/{file_id}/retry",
+    response_model=UploadResponse,
+    status_code=202,
+    dependencies=[Depends(limit_upload)],
+)
+async def retry_lecture(
+    file_id: UUID,
+    body: LectureRetryRequest,
+    user: CurrentUser,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> UploadResponse:
+    """Retry a failed stage, confirm a low-confidence transcript or change its language."""
+    lecture = await session.scalar(
+        select(AudioFile)
+        .where(AudioFile.id == file_id, AudioFile.user_id == user.id)
+        .with_for_update()
+    )
+    if lecture is None:
+        raise HTTPException(status_code=404, detail="Lecture not found")
+    if lecture.status in (LectureStatus.pending, LectureStatus.processing):
+        raise HTTPException(status_code=409, detail="Lecture is already queued")
+    if body.language is not None:
+        # Keep the previous transcript and language intact if the replacement fails.
+        lecture.requested_language = _validate_language(body.language)
+    elif body.confirm_language:
+        if lecture.status != LectureStatus.needs_review:
+            raise HTTPException(status_code=409, detail="No language review is pending")
+    elif lecture.status != LectureStatus.failed:
+        raise HTTPException(status_code=409, detail="Choose a language or confirm the transcript")
+    schedule_lecture(lecture, settings)
+    add_event(session, "lecture_retried", user_id=user.id, lecture_id=file_id)
+    await session.commit()
+    status = await publish(file_id, session, settings, enqueue_lecture)
+    return UploadResponse(id=file_id, status=status)
 
 
 @router.get("/{file_id}", response_model=LectureResponse)
-async def get_lecture(file_id: UUID, user: CurrentUser, session: SessionDep) -> AudioFile:
+async def get_lecture(
+    file_id: UUID, user: CurrentUser, session: SessionDep, settings: SettingsDep
+) -> LectureResponse:
     """Return a lecture's status and results; other users' IDs return 404."""
-    return await owned_lecture(file_id, user.id, session)
+    lecture = await owned_lecture(file_id, user.id, session)
+    result = LectureResponse.model_validate(lecture)
+    result.stalled = is_stalled(lecture, settings)
+    return result
 
 
 @router.post("/{file_id}/chat", response_model=ChatResponse, dependencies=[Depends(limit_chat)])

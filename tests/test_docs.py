@@ -15,12 +15,16 @@ class PageResources(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.urls: list[tuple[str, str | None]] = []
+        self.icons: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = dict(attrs)
         if tag in {"script", "link"}:
             url = attributes.get("src" if tag == "script" else "href")
             assert url is not None, "Document scripts must be served from a local file"
+            if tag == "link" and attributes.get("rel") == "icon":
+                self.icons.append(url)
+                return
             self.urls.append((url, attributes.get("integrity")))
 
 
@@ -42,9 +46,9 @@ async def test_documentation_uses_local_assets_with_integrity(
 
         resources = PageResources()
         resources.feed(response.text)
+        assert resources.icons == ["/assets/lectureai.svg"]
+        assert (await client.get(resources.icons[0])).status_code == 200
         for url, integrity in resources.urls:
-            if url == "data:,":
-                continue
             assert url.startswith("/assets/docs/")
             asset = await client.get(url)
             assert asset.status_code == 200
@@ -128,3 +132,68 @@ async def test_docs_cookie_rotates_and_is_revoked_on_logout(
     assert (
         await client.get("/openapi.json", headers={"Cookie": f"{DOCS_COOKIE}={current_cookie}"})
     ).status_code == 401
+
+
+async def test_browser_restores_tabs_and_revokes_docs_with_the_same_cookie(
+    client: AsyncClient, settings: Settings
+) -> None:
+    from app.api.deps import BROWSER_COOKIE
+
+    client.base_url = URL("https://test")
+    settings.admin_email = "admin@example.com"
+    headers = {"X-EduFlow-Browser": "1"}
+    path = "/api/v1/auth/session"
+    assert (await client.post(path, headers=headers)).status_code == 204
+    await register_and_login(client, settings.admin_email)
+    login = await client.post(
+        "/api/v1/auth/login",
+        headers=headers,
+        data={"username": settings.admin_email, "password": "StrongPassword123!"},
+    )
+    assert login.status_code == 200 and login.json()["is_admin"]
+    assert "refresh_token" not in login.json()
+    assert DOCS_COOKIE not in client.cookies
+    browser_cookie = client.cookies[BROWSER_COOKIE]
+    assert browser_cookie not in login.text
+    attributes = login.headers["set-cookie"].lower()
+    assert all(
+        attribute in attributes for attribute in ("; httponly", "; secure", "; samesite=strict")
+    )
+    assert (await client.post(path)).status_code == 401
+    assert (await client.post("/api/v1/auth/logout")).status_code == 401
+    for _ in range(2):
+        restored = await client.post(path, headers=headers)
+        assert restored.status_code == 200
+        assert restored.headers["cache-control"] == "no-store"
+        assert restored.json()["user_id"] == login.json()["user_id"]
+        assert "refresh_token" not in restored.json()
+        assert restored.json()["access_token"] != login.json()["access_token"]
+        assert client.cookies[BROWSER_COOKIE] == browser_cookie
+        assert (await client.get("/docs")).status_code == 200
+    logout = await client.post("/api/v1/auth/logout", headers=headers)
+    assert logout.status_code == 204 and BROWSER_COOKIE not in client.cookies
+    assert (await client.get("/docs")).status_code == 401
+    stale = {**headers, "Cookie": f"{BROWSER_COOKIE}={browser_cookie}"}
+    assert (await client.get("/docs", headers=stale)).status_code == 401
+    assert (await client.post(path, headers=stale)).status_code == 204
+    assert (await client.post("/api/v1/auth/logout", headers=headers)).status_code == 204
+
+
+async def test_browser_member_can_reload_without_documentation_access(
+    client: AsyncClient, settings: Settings
+) -> None:
+    settings.admin_email = "admin@example.com"
+    await register_and_login(client)
+    headers = {"X-EduFlow-Browser": "1"}
+    login = await client.post(
+        "/api/v1/auth/login",
+        headers=headers,
+        data={"username": "student@example.com", "password": "StrongPassword123!"},
+    )
+    assert login.status_code == 200 and not login.json()["is_admin"]
+    assert (await client.get("/docs")).status_code == 401
+    restored = await client.post("/api/v1/auth/session", headers=headers)
+    assert restored.status_code == 200 and not restored.json()["is_admin"]
+    access = {"Authorization": f"Bearer {restored.json()['access_token']}"}
+    assert (await client.get("/api/v1/lectures", headers=access)).status_code == 200
+    assert (await client.get("/api/v1/admin/events", headers=access)).status_code == 403

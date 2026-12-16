@@ -119,3 +119,23 @@ async def test_enabled_limiter_missing_from_state_returns_503(
         "/api/v1/auth/login", data={"username": "student@example.com", "password": "anything"}
     )
     assert response.status_code == 503
+
+
+async def test_logout_and_session_restore_do_not_share_the_login_quota(
+    client: AsyncClient, settings: Settings, tokens: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    headers = {"X-EduFlow-Browser": "1"}
+    data = {"username": "student@example.com", "password": "StrongPassword123!"}
+    assert (await client.post("/api/v1/auth/login", headers=headers, data=data)).status_code == 200
+    settings.rate_limit_enabled = True
+    limiter = Mock(spec=RateLimiter)
+    limiter.check = AsyncMock(side_effect=HTTPException(status_code=429, detail="Limit reached"))
+    monkeypatch.setattr(app.state, "rate_limiter", limiter, raising=False)
+
+    assert (await client.post("/api/v1/auth/login", data=data)).status_code == 429
+    assert (await client.post("/api/v1/auth/session", headers=headers)).status_code == 200
+    assert (await client.post("/api/v1/auth/logout", headers=headers)).status_code == 204
+    assert (await client.post("/api/v1/auth/session", headers=headers)).status_code == 204
+    body = {"refresh_token": tokens["refresh_token"]}
+    assert (await client.post("/api/v1/auth/logout", json=body)).status_code == 204
+    limiter.check.assert_awaited_once()

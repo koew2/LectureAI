@@ -84,8 +84,8 @@ async def test_events_keep_actor_and_codes_without_sensitive_details(
     queued = await client.post(
         "/api/v1/lectures/upload", headers=member_headers, files={"file": ("lecture.wav", b"x")}
     )
-    assert queued.status_code == 503
-    lecture_id = queued.json()["detail"]["lecture_id"]
+    assert queued.status_code == 202
+    lecture_id = queued.json()["id"]
     mail.side_effect = OSError("private-mail-payload")
     registration = await client.post(
         "/api/v1/auth/register",
@@ -111,7 +111,7 @@ async def test_events_keep_actor_and_codes_without_sensitive_details(
     mail_event, queue_event = page["items"]
     assert mail_event["event"] == "registration_mail_failed" and mail_event["username"] is None
     assert queue_event["event"] == "queue_failed" and queue_event["lecture_id"] == lecture_id
-    assert queue_event["error_type"] == "ConnectionError" and queue_event["status_code"] == 503
+    assert queue_event["error_type"] == "ConnectionError" and queue_event["status_code"] is None
     assert queue_event["username"] == "Тестовый пользователь"
     assert queue_event["user_email"] == "student@example.com"
     assert queue_event["created_at"].endswith("Z")

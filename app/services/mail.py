@@ -26,7 +26,7 @@ def _send_email(settings: Settings, recipient: str, subject: str, body: str) -> 
         raise OSError("SMTP requires TLS in this configuration")
 
     message = EmailMessage()
-    message["From"] = settings.smtp_from
+    message["From"] = f"LectureAI <{settings.smtp_from}>"
     message["To"] = recipient
     message["Subject"] = subject
     message["Date"] = formatdate()
@@ -52,8 +52,8 @@ def send_registration_code(settings: Settings, recipient: str, code: str) -> Non
     _send_email(
         settings,
         recipient,
-        "Код регистрации EduFlow",
-        f"Код регистрации EduFlow: {code}\n\nКод действует 10 минут.\n",
+        "Код регистрации LectureAI",
+        f"Код регистрации LectureAI — {code}\n\nКод действует 10 минут.\n",
     )
 
 
@@ -68,6 +68,7 @@ async def notify_lecture_owner(
     user_id = lecture.user_id
     filename = lecture.filename or f"Лекция {str(file_id)[:8]}"
     successful = lecture.status == LectureStatus.completed
+    review = lecture.status == LectureStatus.needs_review
     try:
         owner = await session.get(User, user_id)
         recipient = owner.email if owner is not None else None
@@ -84,9 +85,18 @@ async def notify_lecture_owner(
     if successful:
         subject = "LectureAI — лекция готова"
         detail = "Расшифровка, конспект и карточки доступны в разделе «Мои лекции»."
+    elif review:
+        subject = "LectureAI — проверь язык записи"
+        detail = (
+            "Открой расшифровку в разделе «Мои лекции». "
+            "Подтверди язык или выбери другой, чтобы продолжить обработку."
+        )
     else:
         subject = "LectureAI — не удалось обработать лекцию"
-        detail = "Проверь статус в разделе «Мои лекции». Там можно загрузить запись заново."
+        detail = (
+            "Открой запись в разделе «Мои лекции». "
+            "Там можно проверить причину ошибки и повторить обработку."
+        )
 
     try:
         await asyncio.to_thread(

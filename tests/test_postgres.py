@@ -14,8 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.core.config import Settings
 from app.db import get_session
 from app.main import app
-from app.models import Base
+from app.models import AudioFile, Base, LectureStatus
+from app.recovery import recover_due, schedule_lecture
+from app.worker import _claim_lock, lecture_lock_id
 from tests.conftest import register_and_login
+from tests.test_processing import new_lecture
 
 pytestmark = pytest.mark.postgres
 
@@ -128,3 +131,41 @@ async def test_concurrent_accounts_share_one_free_space_reserve(
     )
     assert sorted(response.status_code for response in responses) == [202, 507]
     assert len(list(settings.upload_dir.iterdir())) == 1
+
+
+async def test_active_processing_and_retry_during_notification(
+    postgres_factory: async_sessionmaker[AsyncSession],
+    settings: Settings,
+) -> None:
+    file_id = await new_lecture(postgres_factory)
+    key = {"key": lecture_lock_id(file_id)}
+    engine = postgres_factory.kw["bind"]
+    async with engine.connect() as previous, engine.connect() as following:
+        assert await _claim_lock(previous, file_id)
+        async with postgres_factory() as session:
+            lecture = await session.get(AudioFile, file_id)
+            assert lecture is not None
+            lecture.status = LectureStatus.processing
+            lecture.next_dispatch_at = lecture.created_at
+            await session.commit()
+
+        # An active task must survive passing its recovery deadline.
+        assert not await _claim_lock(following, file_id)
+        assert await recover_due(postgres_factory, settings) == 0
+        async with postgres_factory() as session:
+            lecture = await session.get(AudioFile, file_id)
+            assert lecture and lecture.status == LectureStatus.processing
+            assert lecture.next_dispatch_at and lecture.next_dispatch_at > lecture.updated_at
+            assert not lecture.recovery_attempts
+            lecture.status = LectureStatus.needs_review
+            await session.commit()
+            schedule_lecture(lecture, settings)
+            await session.commit()
+
+        # The user has confirmed the language while the previous task still owns its lock.
+        claim = asyncio.create_task(_claim_lock(following, file_id))
+        await asyncio.sleep(0.1)
+        assert not claim.done()
+        assert await previous.scalar(text("SELECT pg_advisory_unlock(:key)"), key)
+        assert await asyncio.wait_for(claim, timeout=3)
+        assert await following.scalar(text("SELECT pg_advisory_unlock(:key)"), key)

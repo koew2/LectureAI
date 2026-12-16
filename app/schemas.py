@@ -74,18 +74,29 @@ class RefreshRequest(BaseModel):
 
 
 class FlashcardData(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     question: str = Field(min_length=1, max_length=4000)
     answer: str = Field(min_length=1, max_length=8000)
 
 
 class StudyNotes(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     structured_markdown: str = Field(min_length=1, max_length=100000)
-    key_points_json: list[str] = Field(min_length=1, max_length=100)
+    key_points_json: list[Annotated[str, StringConstraints(min_length=1)]] = Field(
+        min_length=1, max_length=100
+    )
     flashcards: list[FlashcardData] = Field(min_length=1, max_length=50)
+
+    @field_validator("key_points_json")
+    @classmethod
+    def unique_key_points(cls, points: list[str]) -> list[str]:
+        unique: dict[str, str] = {}
+        for point in points:
+            normalized = " ".join(point.casefold().split()).removesuffix(".")
+            unique.setdefault(normalized, point)
+        return list(unique.values())
 
 
 class FlashcardResponse(ORMModel):
@@ -112,6 +123,25 @@ class LectureListItem(ORMModel):
     duration: float | None
     status: LectureStatus
     created_at: datetime
+    updated_at: datetime
+    language: str
+    requested_language: str | None
+    detected_language: str | None
+    language_probability: float | None
+    stalled: bool = False
+
+
+class LectureRetryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    language: str | None = Field(default=None, min_length=2, max_length=4)
+    confirm_language: bool = False
+
+    @model_validator(mode="after")
+    def single_action(self) -> Self:
+        if self.language and self.confirm_language:
+            raise ValueError("Choose a language or confirm the current transcript")
+        return self
 
 
 class LectureResponse(LectureListItem):

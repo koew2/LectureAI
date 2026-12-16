@@ -5,8 +5,10 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 from openai import AsyncOpenAI
+from pydantic import ValidationError
 
 from app.core.config import Settings
+from app.schemas import StudyNotes
 from app.services.ai import AIService, AITruncated, AIUnavailable, relevant_context, split_text
 from tests.test_processing import study_notes
 
@@ -24,7 +26,38 @@ async def test_notes_process_every_chunk_and_merge(
     assert [c.args[1] for c in completion.await_args_list[:3]] == ["A" * 1000, "B" * 1000, "TAIL"]
 
 
-@pytest.mark.parametrize("first_response", [AITruncated(), '{"flashcards":[]}'])
+async def test_russian_notes_retry_if_provider_ignores_selected_language(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = AIService(settings)
+    text = "Линейный поиск проверяет элементы по порядку."
+    expected = StudyNotes.model_validate(
+        {
+            "structured_markdown": "# Линейный поиск\n" + text,
+            "key_points_json": [text],
+            "flashcards": [{"question": "Как работает линейный поиск?", "answer": text}],
+        }
+    )
+    completion = AsyncMock(
+        side_effect=[study_notes().model_dump_json(), expected.model_dump_json()]
+    )
+    monkeypatch.setattr(service, "_completion", completion)
+    assert await service.generate_notes(text, language="ru") == expected
+    assert completion.await_count == 2
+    for call in completion.await_args_list:
+        assert "на русском языке" in call.args[0]
+        assert call.args[1] == text
+
+
+@pytest.mark.parametrize(
+    "first_response",
+    [
+        AITruncated(),
+        '{"flashcards":[]}',
+        '{"structured_markdown":"  ","key_points_json":["Idea"],'
+        '"flashcards":[{"question":"Why?","answer":"Because."}]}',
+    ],
+)
 async def test_incomplete_notes_retry_with_shorter_format(
     settings: Settings, monkeypatch: pytest.MonkeyPatch, first_response: AITruncated | str
 ) -> None:
@@ -170,6 +203,60 @@ def test_retrieval_searches_the_end_of_a_long_lecture() -> None:
     assert "".join(split_text(text, 1000)) == text
 
 
+@pytest.mark.parametrize("prefix", ["Повторение. " * 2499 + "Начало. ", "Повторение. " * 2500])
+@pytest.mark.parametrize("question", ["Что такое фотосинтез?", "Что известно о фотосинтезе?"])
+def test_tutor_keeps_whole_definition_near_boundary(prefix: str, question: str) -> None:
+    definition = "Фотосинтез — процесс образования органических веществ на свету."
+    # Keep the definition away from the last window as well as the introduction.
+    text = prefix + definition + " Повторение." * 3000
+    context = relevant_context(text, question)
+    assert context.count(definition) == 1
+    assert len(context) <= 4 * (6000 + 16)
+
+
+def test_tutor_overlaps_unpunctuated_speech_and_matches_inflected_forms() -> None:
+    definition = "Инерция сохраняет движение тела при отсутствии внешних воздействий"
+    text = "слово " * 999 + definition + " слово" * 6500
+    context = relevant_context(text, "Что известно об инерции?")
+    assert context.count(definition) == 1
+
+
+def test_tutor_includes_conclusion_even_when_intro_matches_more_words() -> None:
+    ending = "Последний шаг — проверить решение подстановкой."
+    text = "Обсудим итог лекции, выводы и заключение. " * 1400 + "Пауза. " * 2000 + ending
+    context = relevant_context(text, "Какие выводы прозвучали в заключении лекции?")
+    assert context.endswith(ending)
+    assert len(context) < len(text)
+
+
+@pytest.mark.parametrize("field", ["structured_markdown", "key_points_json", "question", "answer"])
+def test_notes_reject_blank_content(field: str) -> None:
+    data = study_notes().model_dump()
+    blank = " \t\n\u00a0 "
+    if field == "key_points_json":
+        data[field].append(blank)
+    elif field == "structured_markdown":
+        data[field] = blank
+    else:
+        data["flashcards"][0][field] = blank
+    with pytest.raises(ValidationError):
+        StudyNotes.model_validate_json(json.dumps(data))
+
+
+def test_notes_strip_outer_whitespace_and_keep_first_occurrence() -> None:
+    notes = StudyNotes.model_validate(
+        {
+            "structured_markdown": " \n# Тема\n\n  - Пример\n ",
+            "key_points_json": [" Мысль один. ", "мысль  ОДИН", " Мысль два "],
+            "flashcards": [{"question": " Почему? ", "answer": " Потому. \n"}],
+        }
+    )
+    assert notes.structured_markdown == "# Тема\n\n  - Пример"
+    assert notes.key_points_json == ["Мысль один.", "Мысль два"]
+    assert notes.flashcards[0].question == "Почему?"
+    assert notes.flashcards[0].answer == "Потому."
+
+
 def test_missing_ai_configuration_fails(settings: Settings) -> None:
     settings.ai_model = ""
     with pytest.raises(AIUnavailable):
@@ -194,3 +281,36 @@ async def test_router_reads_its_key_from_environment(
     async with AIService(settings)._client() as client:
         assert str(client.base_url) == base_url
         assert client.api_key == "test-router-key"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.org/v1",
+        "https://example.org/v1",
+        "http://127.0.0.1.example.org/v1",
+        "http://127.0.0.1@localhost/v1",
+        "http://127.0.0.1:8000/v1?to=elsewhere",
+        "ftp://localhost/v1",
+    ],
+)
+def test_custom_model_endpoint_is_restricted_to_loopback(url: str) -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, ai_base_url=url)
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "[::1]"])
+async def test_local_model_endpoint_uses_selected_key(
+    host: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AI_BASE_URL", f"http://{host}:58089/v1")
+    settings = Settings(
+        _env_file=None,
+        ai_model="Qwen",
+        ai_provider="openrouter",
+        openrouter_api_key="test-local-only",
+    )
+    address = "[::1]" if host == "[::1]" else "127.0.0.1"
+    async with AIService(settings)._client() as client:
+        assert str(client.base_url) == f"http://{address}:58089/v1/"
+        assert client.api_key == "test-local-only"

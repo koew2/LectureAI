@@ -79,7 +79,7 @@ async def test_upload_requires_auth(client: AsyncClient, queue: Mock) -> None:
     queue.assert_not_called()
 
 
-async def test_queue_failure_records_failed_status(
+async def test_queue_failure_keeps_durable_schedule(
     client: AsyncClient,
     auth_headers: dict[str, str],
     queue: Mock,
@@ -89,11 +89,16 @@ async def test_queue_failure_records_failed_status(
     response = await client.post(
         "/api/v1/lectures/upload", headers=auth_headers, files={"file": ("a.mp3", b"x")}
     )
-    assert response.status_code == 503
+    assert response.status_code == 202
     assert "private" not in response.text
     async with factory() as session:
         lecture = await session.scalar(select(AudioFile))
-        assert lecture is not None and lecture.status == LectureStatus.failed
+        assert lecture is not None and lecture.status == LectureStatus.pending
+        assert lecture.next_dispatch_at and not lecture.recovery_attempts
+        assert await session.scalar(select(LectureProcessingResult)) is None
+    status = await client.get(f"/api/v1/lectures/{lecture.id}", headers=auth_headers)
+    assert status.json()["stalled"] is True
+    assert "private" not in status.text
 
 
 async def test_lost_queue_response_does_not_overwrite_worker_result(
@@ -111,9 +116,9 @@ async def test_lost_queue_response_does_not_overwrite_worker_result(
             await session.commit()
         raise ConnectionError("Broker response lost")
 
-    monkeypatch.setattr("app.api.lectures.run_in_threadpool", worker_finished_before_publish_error)
+    monkeypatch.setattr("app.recovery.run_in_threadpool", worker_finished_before_publish_error)
     notify = AsyncMock()
-    monkeypatch.setattr("app.api.lectures.notify_lecture_owner", notify)
+    monkeypatch.setattr("app.recovery.notify_lecture_owner", notify)
     response = await client.post(
         "/api/v1/lectures/upload", headers=auth_headers, files={"file": ("a.wav", b"x")}
     )
@@ -213,3 +218,71 @@ async def test_frontend_serves_the_app_and_assets(client: AsyncClient) -> None:
     ):
         response = await client.get(f"/assets/{asset}")
         assert response.status_code == 200 and response.content
+
+
+async def test_language_selection_retry_and_ownership(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    queue: Mock,
+    settings: Settings,
+    factory: async_sessionmaker[AsyncSession],
+) -> None:
+    base = "/api/v1/lectures"
+    settings.whisper_language = "en"
+    invalid = await client.post(
+        f"{base}/upload",
+        headers=auth_headers,
+        data={"language": "xx"},
+        files={"file": ("sample.wav", b"sample")},
+    )
+    assert invalid.status_code == 422 and not settings.upload_dir.exists()
+    queue.assert_not_called()
+    accepted = await client.post(
+        f"{base}/upload",
+        headers=auth_headers,
+        data={"language": "auto"},
+        # The language field must not count towards the audio size limit.
+        files={"file": ("sample.wav", b"x" * settings.max_upload_bytes)},
+    )
+    assert accepted.status_code == 202
+    file_id = UUID(accepted.json()["id"])
+    path = f"{base}/{file_id}"
+    row = (await client.get(path, headers=auth_headers)).json()
+    assert row["language"] == "auto" and not row["stalled"]
+    assert row["requested_language"] is row["language_probability"] is None
+    retry = path + "/retry"
+
+    async def submit(action: dict[str, object]) -> int:
+        return (await client.post(retry, headers=auth_headers, json=action)).status_code
+
+    assert await submit({}) == 409
+    other = await register_and_login(client, "other@example.com")
+    other_headers = {"Authorization": f"Bearer {other['access_token']}"}
+    assert (await client.post(retry, headers=other_headers, json={})).status_code == 404
+    async with factory() as session:
+        lecture = await session.get(AudioFile, file_id)
+        assert lecture is not None
+        lecture.status = LectureStatus.needs_review
+        lecture.detected_language = "de"
+        lecture.language_probability = 0.26
+        session.add(
+            Transcription(file_id=file_id, raw_text="Test", clean_text="Test", timestamps_json=[])
+        )
+        await session.commit()
+    assert await submit({"language": "zz"}) == 422
+    assert await submit({"language": "ru", "confirm_language": True}) == 422
+    assert await submit({}) == 409
+    assert await submit({"confirm_language": True}) == 202
+    assert await submit({"confirm_language": True}) == 409
+    async with factory() as session:
+        lecture = await session.get(AudioFile, file_id)
+        assert lecture is not None
+        lecture.status = LectureStatus.completed
+        await session.commit()
+    assert await submit({}) == 409
+    assert await submit({"language": "ru"}) == 202
+    row = (await client.get(path, headers=auth_headers)).json()
+    assert row["requested_language"] == "ru" and row["transcription"]["clean_text"] == "Test"
+    assert row["status"] == "pending" and row["language_probability"] == 0.26
+    assert queue.call_count == 3
+    assert len(list(settings.upload_dir.iterdir())) == 1

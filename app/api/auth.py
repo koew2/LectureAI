@@ -2,22 +2,32 @@
 
 import hmac
 import logging
+import math
 from datetime import UTC, datetime, timedelta
 from secrets import randbelow
 from typing import Annotated
+from uuid import UUID
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import OAuth2PasswordRequestForm
-from pydantic import EmailStr, TypeAdapter, ValidationError
+from pydantic import BaseModel, EmailStr, TypeAdapter, ValidationError
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import DOCS_COOKIE, SessionDep, SettingsDep, is_admin, unauthorized
+from app.api.deps import (
+    BROWSER_COOKIE,
+    DOCS_COOKIE,
+    SessionDep,
+    SettingsDep,
+    cookie_user,
+    is_admin,
+    unauthorized,
+)
 from app.api.limits import limit_auth
 from app.core.config import Settings
 from app.core.security import (
@@ -38,12 +48,37 @@ from app.schemas import (
 from app.services.event_log import add_event, record_event
 from app.services.mail import send_registration_code
 
-router = APIRouter(prefix="/auth", tags=["Authentication"], dependencies=[Depends(limit_auth)])
+router = APIRouter(prefix="/auth", tags=["Authentication"])
 logger = logging.getLogger(__name__)
 CODE_LIFETIME = timedelta(minutes=10)
 CODE_RESEND_DELAY = timedelta(minutes=1)
 CODE_ATTEMPTS = 5
 email_address = TypeAdapter(EmailStr)
+
+
+class BrowserAccess(BaseModel):
+    """Only the short-lived access token is exposed to the page."""
+
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    is_admin: bool
+    user_id: UUID
+
+
+def browser_access(user: User, settings: Settings) -> BrowserAccess:
+    access, _, _ = create_token(user.id, "access", settings)
+    return BrowserAccess(
+        access_token=access,
+        expires_in=settings.access_token_minutes * 60,
+        is_admin=is_admin(user, settings),
+        user_id=user.id,
+    )
+
+
+def browser_request(request: Request) -> bool:
+    # Cross-origin forms cannot send this header. Cookie reads require an explicit opt-in.
+    return request.headers.get("X-EduFlow-Browser") == "1"
 
 
 def registration_code_digest(email: str, code: str, settings: Settings) -> str:
@@ -77,7 +112,7 @@ def issue_tokens(
     )
 
 
-@router.post("/register", status_code=204)
+@router.post("/register", status_code=204, dependencies=[Depends(limit_auth)])
 async def register(body: RegisterRequest, session: SessionDep, settings: SettingsDep) -> Response:
     """Send a six-digit email code after validating the registration form."""
     email = normalize_email(body.email)
@@ -104,27 +139,37 @@ async def register(body: RegisterRequest, session: SessionDep, settings: Setting
         ).returning(RegistrationCode.email)
     )
     if saved is None:
+        expiry = await session.scalar(
+            select(RegistrationCode.expires_at).where(RegistrationCode.email == email)
+        )
+        retry = CODE_RESEND_DELAY
+        if expiry is not None:
+            retry += expiry.replace(tzinfo=expiry.tzinfo or UTC) - now - CODE_LIFETIME
         await session.rollback()
         raise HTTPException(
-            status_code=429, detail="Wait one minute before requesting another code"
+            status_code=429,
+            detail="Wait one minute before requesting another code",
+            headers={"Retry-After": str(max(1, math.ceil(retry.total_seconds())))},
         )
-    await session.commit()
+    # Keep the challenge locked until SMTP accepts the replacement. Rollback restores
+    # the previous digest, expiry and attempt count even with a concurrent confirmation.
     try:
         await run_in_threadpool(send_registration_code, settings, email, code)
     except (OSError, ValueError) as exc:
-        await session.execute(
-            delete(RegistrationCode).where(
-                RegistrationCode.email == email, RegistrationCode.digest == digest
-            )
-        )
-        add_event(session, "registration_mail_failed", error=exc, status_code=503)
-        await session.commit()
+        await session.rollback()
+        await record_event(session, "registration_mail_failed", error=exc, status_code=503)
         logger.warning("Registration email delivery failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Unable to send registration code") from None
+    await session.commit()
     return Response(status_code=204)
 
 
-@router.post("/register/confirm", response_model=UserResponse, status_code=201)
+@router.post(
+    "/register/confirm",
+    response_model=UserResponse,
+    status_code=201,
+    dependencies=[Depends(limit_auth)],
+)
 async def confirm_registration(
     body: RegisterConfirmRequest, session: SessionDep, settings: SettingsDep
 ) -> User:
@@ -160,15 +205,15 @@ async def confirm_registration(
     return user
 
 
-@router.post("/login", response_model=TokenPair)
+@router.post("/login", response_model=TokenPair | BrowserAccess, dependencies=[Depends(limit_auth)])
 async def login(
     request: Request,
     form: Annotated[OAuth2PasswordRequestForm, Depends()],
     session: SessionDep,
     settings: SettingsDep,
     response: Response,
-) -> TokenPair:
-    """OAuth2 form: pass the email address in the `username` field."""
+) -> TokenPair | BrowserAccess:
+    """Use email for `username`. X-EduFlow-Browser: 1 opts into an HttpOnly session."""
     try:
         email = normalize_email(email_address.validate_python(form.username))
     except ValidationError:
@@ -187,14 +232,42 @@ async def login(
                 session, "login_failed", user_id=user.id, level="error", status_code=401
             )
         raise unauthorized()
-    pair = issue_tokens(user, session, settings, response, secure=request.url.scheme == "https")
+    secure = request.url.scheme == "https"
+    pair: TokenPair | BrowserAccess
+    if browser_request(request):
+        refresh, expires_at, token_id = create_token(user.id, "refresh", settings)
+        session.add(RefreshSession(id=token_id, user_id=user.id, expires_at=expires_at))
+        response.set_cookie(
+            BROWSER_COOKIE, refresh, httponly=True, secure=secure, samesite="strict"
+        )
+        if DOCS_COOKIE in request.cookies:
+            response.delete_cookie(DOCS_COOKIE, httponly=True, secure=secure, samesite="strict")
+        pair = browser_access(user, settings)
+    else:
+        pair = issue_tokens(user, session, settings, response, secure=secure)
     add_event(session, "login_succeeded", user_id=user.id)
     await session.commit()
     response.headers["Cache-Control"] = "no-store"
     return pair
 
 
-@router.post("/refresh", response_model=TokenPair)
+@router.post(
+    "/session", response_model=BrowserAccess, responses={204: {"description": "Not signed in"}}
+)
+async def restore_session(
+    request: Request, response: Response, session: SessionDep, settings: SettingsDep
+) -> BrowserAccess | Response:
+    """Restore a browser tab with X-EduFlow-Browser: 1 without rotating a sibling tab's cookie."""
+    if not browser_request(request):
+        raise unauthorized()
+    user = await cookie_user(request, session, settings, browser=True)
+    if user is None:
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+    response.headers["Cache-Control"] = "no-store"
+    return browser_access(user, settings)
+
+
+@router.post("/refresh", response_model=TokenPair, dependencies=[Depends(limit_auth)])
 async def refresh(
     request: Request,
     body: RefreshRequest,
@@ -232,20 +305,32 @@ async def refresh(
 
 @router.post("/logout", status_code=204)
 async def logout(
-    request: Request, body: RefreshRequest, session: SessionDep, settings: SettingsDep
+    request: Request,
+    session: SessionDep,
+    settings: SettingsDep,
+    body: RefreshRequest | None = None,
 ) -> Response:
-    """Revoke this refresh session; an issued access token lives until its expiry."""
+    """Revoke a refresh token or, with X-EduFlow-Browser: 1 and no body, the web session."""
+    if body is None and not browser_request(request):
+        raise unauthorized()
+    value = request.cookies.get(BROWSER_COOKIE, "") if body is None else body.refresh_token
     try:
-        claims = decode_token(body.refresh_token, "refresh", settings)
+        claims = decode_token(value, "refresh", settings)
     except (jwt.InvalidTokenError, ValidationError, ValueError) as exc:
-        raise unauthorized() from exc
-    await session.execute(
-        update(RefreshSession)
-        .where(RefreshSession.id == claims.jti, RefreshSession.user_id == claims.sub)
-        .values(revoked_at=datetime.now(UTC))
-    )
-    await session.commit()
+        if body is not None:
+            raise unauthorized() from exc
+    else:
+        await session.execute(
+            update(RefreshSession)
+            .where(RefreshSession.id == claims.jti, RefreshSession.user_id == claims.sub)
+            .values(revoked_at=datetime.now(UTC))
+        )
+        await session.commit()
     response = Response(status_code=204)
+    if body is None:
+        response.delete_cookie(
+            BROWSER_COOKIE, httponly=True, secure=request.url.scheme == "https", samesite="strict"
+        )
     response.delete_cookie(
         DOCS_COOKIE, httponly=True, secure=request.url.scheme == "https", samesite="strict"
     )

@@ -38,6 +38,7 @@ class Base(DeclarativeBase):
 class LectureStatus(enum.StrEnum):
     pending = "pending"
     processing = "processing"
+    needs_review = "needs_review"
     completed = "completed"
     failed = "failed"
 
@@ -95,6 +96,14 @@ class AudioFile(Base):
     )
     error_message: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    language: Mapped[str] = mapped_column(String(4), server_default="auto")
+    requested_language: Mapped[str | None] = mapped_column(String(4))
+    detected_language: Mapped[str | None] = mapped_column(String(3))
+    language_probability: Mapped[float | None] = mapped_column(Float)
+    next_dispatch_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    recovery_attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    processing_token: Mapped[UUID | None] = mapped_column(Uuid)
     transcription: Mapped["Transcription | None"] = relationship(
         back_populates="audio_file", cascade="all, delete-orphan", lazy="raise", uselist=False
     )

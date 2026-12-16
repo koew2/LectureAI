@@ -11,6 +11,16 @@ from typing import Any, Protocol
 from app.core.config import Settings
 
 AUDIO_FORMATS = {".mp3": {"mp3"}, ".wav": {"wav"}, ".m4a": {"mov", "mp4", "m4a"}}
+# Keep the API independent of the worker-only Faster-Whisper runtime.
+SUPPORTED_LANGUAGES = frozenset(
+    (
+        "af am ar as az ba be bg bn bo br bs ca cs cy da de el en es et eu fa fi fo fr gl gu "
+        "ha haw he hi hr ht hu hy id is it ja jw ka kk km kn ko la lb ln lo lt lv mg mi mk ml "
+        "mn mr ms mt my ne nl nn no oc pa pl ps pt ro ru sa sd si sk sl sn so sq sr su sv sw "
+        "ta te tg th tk tl tr tt uk ur uz vi yi yo zh yue"
+    ).split()
+)
+LANGUAGE_REVIEW_THRESHOLD = 0.70
 
 
 class InvalidAudio(Exception):
@@ -22,10 +32,12 @@ class Transcript:
     raw_text: str
     duration: float
     timestamps: list[dict[str, str | float]]
+    detected_language: str | None = None
+    language_probability: float | None = None
 
 
 class Transcriber(Protocol):
-    def transcribe(self, path: Path) -> Transcript: ...
+    def transcribe(self, path: Path, *, language: str = "auto") -> Transcript: ...
 
 
 @lru_cache(maxsize=1)
@@ -74,15 +86,18 @@ class FasterWhisperTranscriber:
             raise InvalidAudio("Audio duration exceeds the configured limit or is invalid")
         return duration
 
-    def transcribe(self, path: Path) -> Transcript:
+    def transcribe(self, path: Path, *, language: str = "auto") -> Transcript:
         duration = self._duration(path)
         model = whisper_model(
             self.settings.whisper_model,
             self.settings.whisper_device,
             self.settings.whisper_compute_type,
         )
-        segments, _ = model.transcribe(
-            str(path), language=self.settings.whisper_language or None, vad_filter=True, beam_size=5
+        selected = None if language == "auto" else language
+        if selected and selected not in model.supported_languages:
+            raise InvalidAudio("The selected language is unavailable for this speech model")
+        segments, info = model.transcribe(
+            str(path), language=selected, vad_filter=True, beam_size=5
         )
         timestamps: list[dict[str, str | float]] = [
             {"start": float(s.start), "end": float(s.end), "text": str(s.text).strip()}
@@ -91,4 +106,12 @@ class FasterWhisperTranscriber:
         raw_text = " ".join(str(s["text"]) for s in timestamps).strip()
         if not raw_text:
             raise InvalidAudio("No speech was detected in the recording")
-        return Transcript(raw_text=raw_text, duration=duration, timestamps=timestamps)
+        # A manually supplied language gets 1.0 from Whisper even though detection never ran.
+        auto_detected = selected is None and info.all_language_probs is not None
+        return Transcript(
+            raw_text=raw_text,
+            duration=duration,
+            timestamps=timestamps,
+            detected_language=info.language,
+            language_probability=float(info.language_probability) if auto_detected else None,
+        )

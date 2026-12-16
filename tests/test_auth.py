@@ -220,3 +220,66 @@ async def test_inactive_user_is_denied(
         "/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
     )
     assert response.status_code == 401
+
+
+async def test_failed_resend_preserves_original_code_expiry_and_attempts(
+    client: AsyncClient,
+    factory: async_sessionmaker[AsyncSession],
+    mail: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    details = {
+        "email": "resend@example.com",
+        "username": "Лена",
+        "password": "StrongPassword123!",
+        "password_confirmation": "StrongPassword123!",
+    }
+    path = "/api/v1/auth/register"
+    assert (await client.post(path, json=details)).status_code == 204
+    limited = await client.post(path, json=details)
+    assert limited.status_code == 429
+    assert 1 <= int(limited.headers["Retry-After"]) <= 60
+    async with factory() as session:
+        challenge = await session.get(RegistrationCode, details["email"])
+        assert challenge is not None
+        expiry = challenge.expires_at - timedelta(seconds=65)
+        challenge.expires_at = expiry
+        challenge.attempts_left = 3
+        await session.commit()
+
+    monkeypatch.setattr("app.api.auth.randbelow", lambda limit: 654321)
+    mail.side_effect = OSError("delivery failed")
+    assert (await client.post(path, json=details)).status_code == 503
+    async with factory() as session:
+        challenge = await session.get(RegistrationCode, details["email"])
+        assert challenge is not None
+        assert challenge.expires_at == expiry
+        assert challenge.attempts_left == 3
+    confirmed = await client.post(f"{path}/confirm", json={**details, "code": "123456"})
+    assert confirmed.status_code == 201
+
+
+async def test_successful_resend_replaces_the_old_code(
+    client: AsyncClient,
+    factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    details = {
+        "email": "new-code@example.com",
+        "username": "Лена",
+        "password": "StrongPassword123!",
+        "password_confirmation": "StrongPassword123!",
+    }
+    path = "/api/v1/auth/register"
+    assert (await client.post(path, json=details)).status_code == 204
+    async with factory() as session:
+        challenge = await session.get(RegistrationCode, details["email"])
+        assert challenge is not None
+        challenge.expires_at -= timedelta(seconds=65)
+        await session.commit()
+    monkeypatch.setattr("app.api.auth.randbelow", lambda limit: 654321)
+    assert (await client.post(path, json=details)).status_code == 204
+    previous = await client.post(f"{path}/confirm", json={**details, "code": "123456"})
+    current = await client.post(f"{path}/confirm", json={**details, "code": "654321"})
+    assert previous.status_code == 400
+    assert current.status_code == 201

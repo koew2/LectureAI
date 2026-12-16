@@ -22,7 +22,7 @@ REDOC_ASSETS = f"{DOCS_ASSETS}/redoc-2.5.3"
 
 
 def docs_page(
-    title: str, content: str, *, head: str = "", allow_worker: bool = False
+    root: str, title: str, content: str, *, head: str = "", allow_worker: bool = False
 ) -> HTMLResponse:
     headers = {
         **DOCS_HEADERS,
@@ -37,7 +37,7 @@ def docs_page(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{escape(title)}</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" type="image/svg+xml" href="{root}/assets/lectureai.svg">
   {head}
 </head>
 <body>
@@ -52,6 +52,7 @@ def docs_page(
 async def swagger_ui(request: Request) -> HTMLResponse:
     root = escape(request.scope.get("root_path", "").rstrip("/"))
     return docs_page(
+        root,
         f"{request.app.title} – Swagger UI",
         f"""
   <div id="swagger-ui" data-schema="{root}{SCHEMA_PATH}"
@@ -77,6 +78,7 @@ async def openapi_schema(request: Request) -> JSONResponse:
 async def redoc(request: Request) -> HTMLResponse:
     root = escape(request.scope.get("root_path", "").rstrip("/"))
     return docs_page(
+        root,
         f"{request.app.title} – ReDoc",
         f"""
   <noscript>ReDoc requires JavaScript to display the documentation.</noscript>
@@ -94,6 +96,7 @@ async def redoc(request: Request) -> HTMLResponse:
 async def swagger_oauth_redirect(request: Request) -> HTMLResponse:
     root = escape(request.scope.get("root_path", "").rstrip("/"))
     return docs_page(
+        root,
         "Swagger UI OAuth redirect",
         f"""
   <script src="{root}{SWAGGER_ASSETS}/oauth2-redirect.js"

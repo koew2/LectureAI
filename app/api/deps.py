@@ -22,6 +22,7 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 docs_bearer = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 DOCS_COOKIE = "eduflow_docs"
+BROWSER_COOKIE = "eduflow_session"
 
 
 def unauthorized() -> HTTPException:
@@ -61,21 +62,18 @@ def require_admin(user: CurrentUser, settings: SettingsDep) -> None:
         raise HTTPException(status_code=403, detail="Administrator access required")
 
 
-async def require_docs_admin(
-    request: Request,
-    access_token: Annotated[str | None, Depends(docs_bearer)],
-    session: SessionDep,
-    settings: SettingsDep,
-) -> None:
-    if access_token is not None:
-        require_admin(await get_current_user(access_token, session, settings, request), settings)
-        return
-
+async def cookie_user(
+    request: Request, session: AsyncSession, settings: Settings, *, browser: bool
+) -> User | None:
+    """Resolve the same live, revocable session for the web app and its docs."""
+    token = request.cookies.get(BROWSER_COOKIE if browser else DOCS_COOKIE)
+    if not token:
+        return None
     try:
-        claims = decode_token(request.cookies.get(DOCS_COOKIE, ""), "docs", settings)
-    except (jwt.InvalidTokenError, ValidationError, ValueError) as exc:
-        raise unauthorized() from exc
-    user = await session.scalar(
+        claims = decode_token(token, "refresh" if browser else "docs", settings)
+    except (jwt.InvalidTokenError, ValidationError, ValueError):
+        return None
+    user: User | None = await session.scalar(
         select(User)
         .join(RefreshSession, RefreshSession.user_id == User.id)
         .where(
@@ -86,7 +84,22 @@ async def require_docs_admin(
             RefreshSession.expires_at > datetime.now(UTC),
         )
     )
-    if user is None:
+    return user
+
+
+async def require_docs_admin(
+    request: Request,
+    access_token: Annotated[str | None, Depends(docs_bearer)],
+    session: SessionDep,
+    settings: SettingsDep,
+) -> None:
+    if access_token is not None:
+        require_admin(await get_current_user(access_token, session, settings, request), settings)
+        return
+
+    browser = BROWSER_COOKIE in request.cookies
+    user = await cookie_user(request, session, settings, browser=browser)
+    if user is None or (browser and not is_admin(user, settings)):
         raise unauthorized()
     request.state.event_user_id = user.id
     require_admin(user, settings)
