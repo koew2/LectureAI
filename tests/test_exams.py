@@ -388,6 +388,23 @@ async def test_excess_input_fails_without_partial_notes_or_ai_calls(
     completion.assert_not_awaited()
 
 
+async def test_heading_only_exam_retries_without_requesting_more_headings(
+    settings: Settings, completion: AsyncMock
+) -> None:
+    completion.side_effect = [
+        json.dumps({**SECTION, "structured_markdown": "# Заголовок"}),
+        json.dumps(SECTION),
+    ]
+    source = "Первая лекция и вторая лекция"
+    result = await ExamAI(settings).section(source)
+    first, retry = completion.await_args_list
+    assert first.args[1] == retry.args[1] == source
+    assert "с подзаголовками" in first.args[0]
+    assert "с подзаголовками" not in retry.args[0]
+    assert "без заголовков" in retry.args[0]
+    assert result == ExamSection.model_validate(SECTION)
+
+
 async def test_invalid_exam_response_is_never_saved(
     settings: Settings, completion: AsyncMock
 ) -> None:

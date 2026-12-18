@@ -38,6 +38,7 @@ const eventNames = {
   upload_rejected: "Загрузка отклонена",
   upload_failed: "Ошибка сохранения загрузки",
   lecture_uploaded: "Лекция загружена",
+  trial_saved: "Проба сохранена в библиотеке",
   queue_failed: "Ошибка при передаче задания в очередь",
   queue_timeout: "Истекло время ожидания обработки",
   lecture_requeued: "Лекция повторно поставлена в очередь",
