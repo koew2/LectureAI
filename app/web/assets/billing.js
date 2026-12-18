@@ -303,7 +303,8 @@ export function createBilling({ request, api, json, showAuth, openLecture }) {
           (result) => open(result.id, offer.filename)), primary));
     } else if (pending?.quote_id !== offer.id) {
       const suitable = catalog.plans.find((p) => p.price > 0 && (account.plan === "free"
-        ? p.minutes >= offer.minutes : p.id === account.plan && p.minutes + account.minutes_available >= offer.minutes));
+        ? p.minutes + (account.bonus_available || 0) >= offer.minutes
+        : p.id === account.plan && p.minutes + account.minutes_available >= offer.minutes));
       const option = suitable ? "Подойдёт " + titles[suitable.id] + " за " + amount(suitable.price) + " в месяц."
         : "Проверь доступные тарифы и дату пополнения баланса.";
       body.append(node("p", "Минут не хватает. " + option));

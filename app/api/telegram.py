@@ -49,7 +49,7 @@ def _status(settings: SettingsDep, link: TelegramLink | None) -> LinkStatus:
     return LinkStatus(
         enabled=enabled(settings),
         linked=bool(link and link.chat_id),
-        username=link.username if link and (link.chat_id or deadline) else None,
+        username=link.username if link and link.chat_id else None,
         bot_username=settings.telegram_bot_username or None,
         max_bytes=min(TELEGRAM_MAX_BYTES, settings.max_upload_bytes),
         expires_at=deadline,

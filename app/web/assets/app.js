@@ -655,7 +655,8 @@ verifyForm.addEventListener("submit", async (event) => {
       notice("auth-notice", "Почта подтверждена. Теперь можно войти.");
     }
   } catch (error) {
-    const message = error.status === 400 ? "Код неверный, истёк или исчерпаны попытки. Проверь письмо или запроси новый код." : error.message;
+    const message = error.detail === "Invalid referral code" ? "Ссылка не совпадает с приглашением. Вернись к регистрации и запроси новый код."
+      : error.status === 400 ? "Код неверный, истёк или исчерпаны попытки. Проверь письмо или запроси новый код." : error.message;
     notice("verify-notice", message, true);
   } finally {
     setAuthBusy(false);

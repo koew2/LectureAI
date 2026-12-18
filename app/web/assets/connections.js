@@ -80,10 +80,20 @@ function invitations(page, data, refresh) {
 }
 
 function telegram(page, data, execute) {
+  const actions = node("div", undefined, "extra-actions");
+  const cancel = button(data.linked ? "Отключить Telegram" : "Отменить привязку", () => {
+    if (!data.linked || window.confirm("Отключить Telegram? Загруженные лекции сохранятся в кабинете.")) {
+      execute("", { method: "DELETE" });
+    }
+  }, "text-link");
   if (!data.enabled) {
-    page.append(intro("Бот пока не подключён", "Пока можно загружать записи через сайт.", "send"),
-      link("Загрузить лекцию", "#study/upload", primary));
-    if (!data.linked) return;
+    page.append(intro("Бот сейчас отключён", data.linked
+      ? "Привязка сохранена. Все загруженные записи доступны в кабинете."
+      : "Пока можно загружать записи через сайт.", "send"));
+    actions.append(link("Загрузить лекцию", "#study/upload", primary));
+    if (data.linked) actions.append(cancel);
+    page.append(actions);
+    return;
   }
   const max = data.max_bytes / 1_000_000;
   const limit = max < 1 ? data.max_bytes + " байт" : max.toLocaleString("ru-RU", { maximumFractionDigits: 2 }) + " МБ";
@@ -93,17 +103,11 @@ function telegram(page, data, execute) {
   const text = "В личном чате бот принимает голосовые и файлы MP3, WAV, M4A и OGG до " + limit +
     ". Готовые материалы появятся в кабинете. Действуют те же лимиты, что и на сайте.";
   const panel = node("section", undefined, "extra-box");
-  if (data.enabled) page.append(intro(title, text, "send"));
-  const actions = node("div", undefined, "extra-actions");
-  const cancel = button(data.linked ? "Отключить Telegram" : "Отменить привязку", () => {
-    if (!data.linked || window.confirm("Отключить Telegram? Загруженные лекции сохранятся в кабинете.")) {
-      execute("", { method: "DELETE" });
-    }
-  }, "text-link");
+  page.append(intro(title, text, "send"));
   if (data.linked) {
     panel.append(node("h2", "Как отправить запись"),
       node("p", "Пришли боту аудио и подтверди обработку, если он попросит. Команда /status покажет состояние записи. Когда всё будет готово, бот отправит ссылку на лекцию."));
-    if (data.enabled) actions.append(link("Открыть бота", "https://t.me/" + data.bot_username, primary));
+    actions.append(link("Открыть бота", "https://t.me/" + data.bot_username, primary));
     actions.append(cancel);
   } else {
     const create = button(data.expires_at ? "Создать новую ссылку" : "Подключить Telegram",

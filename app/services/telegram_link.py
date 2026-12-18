@@ -53,9 +53,14 @@ def _code_digest(settings: Settings, link: TelegramLink, code: str) -> str:
 
 
 async def new_link(session: AsyncSession, user_id: UUID) -> tuple[TelegramLink, str]:
-    # The user exists even before the first pairing attempt.
-    await session.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
     link = await session.get(TelegramLink, user_id, with_for_update=True)
+    if link is None:
+        # Serialize first-time inserts only. An upload locks an existing link before
+        # the user's balance, so an active link must never take these locks in reverse.
+        await session.execute(
+            select(User.id).where(User.id == user_id).with_for_update(key_share=True)
+        )
+        link = await session.get(TelegramLink, user_id, with_for_update=True)
     if link is None:
         link = TelegramLink(user_id=user_id)
         session.add(link)

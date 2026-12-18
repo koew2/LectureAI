@@ -19,3 +19,5 @@ services:
       - "127.0.0.1:${BILLING_HTTP_PORT:-38000}:8000"
   worker:
     env_file: !override [".env.${BILLING_MODE}"]
+  telegram:
+    env_file: !override [".env.${BILLING_MODE}"]

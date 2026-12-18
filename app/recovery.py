@@ -245,7 +245,7 @@ async def recover_exams(
                 continue
             if exam.recovery_attempts >= settings.lecture_recovery_limit:
                 exam.status = "failed"
-                exam.error_message = "Обработка не началась. Повторите подготовку."
+                exam.error_message = "Обработка не началась. Повтори подготовку."
                 exam.next_dispatch_at = None
                 continue
             exam.recovery_attempts += 1

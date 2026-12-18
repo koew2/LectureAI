@@ -73,6 +73,7 @@ class ExamDetails(ExamInfo):
 
 class ExamCatalog(BaseModel):
     can_create: bool
+    plans_enabled: bool
     min_plan: str
     today: date
     max_lectures: int
@@ -88,8 +89,7 @@ class ExamAnswers(BaseModel):
 
 
 async def _can_create(session: SessionDep, settings: SettingsDep, user_id: UUID) -> bool:
-    if settings.billing_mode == "off":
-        return True
+    # Unmetered minutes and an actual Pro subscription are separate entitlements.
     plan, _ = await active_plan(session, settings, user_id)
     return plan_allows_exams(settings, plan)
 
@@ -137,6 +137,7 @@ async def list_exams(user: CurrentUser, session: SessionDep, settings: SettingsD
     )
     return ExamCatalog(
         can_create=await _can_create(session, settings, user.id),
+        plans_enabled=settings.billing_mode != "off",
         min_plan=settings.exam_min_plan,
         today=datetime.now(UTC).date(),
         max_lectures=MAX_LECTURES,

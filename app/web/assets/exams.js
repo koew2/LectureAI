@@ -165,7 +165,8 @@ function catalogPage(root, data, subjects, options, active) {
   } else {
     const plan = data.min_plan === "pro" ? "Pro" : "Student и Pro";
     caption.append(node("p", "Создание подборок доступно на " + plan + "."));
-    intro.append(link("Смотреть тарифы", "#study/billing", primary));
+    if (data.plans_enabled) intro.append(link("Смотреть тарифы", "#study/billing", primary));
+    else caption.append(node("p", "На этом сервере тарифы пока отключены."));
   }
   const saved = node("div", undefined, "exam-collection");
   root.append(container, saved);
@@ -189,7 +190,7 @@ function drawPlan(target, materials, select) {
   review.append(node("h3", "Что повторить"));
   if (materials.review_topics.length) review.append(list(materials.review_topics));
   else review.append(node("p", "Все темы пройдены, в последних ответах нет ошибок."));
-  review.append(button(materials.quiz.latest ? "Пройти тест ещё раз" : "Пройти тренировочный тест",
+  review.append(button(materials.quiz.latest ? "Открыть результат теста" : "Пройти тренировочный тест",
     () => select("quiz"), primary));
   target.replaceChildren(review, node("h3", "План подготовки"));
   if (!materials.plan.length) target.append(node("p", "Дата экзамена прошла. Материалы и результаты сохранены."));
@@ -349,6 +350,7 @@ export function showExams(root, options) {
         waiting.append(node("h3", data.status === "pending" ? "Подборка в очереди" : "Готовим материалы"),
           progress, node("p", "Обработано лекций — " + data.processed_count + " из " + data.lecture_ids.length +
             ". Можешь закрыть страницу и вернуться позже."));
+        if (data.error_message) waiting.append(node("p", data.error_message));
         body.append(waiting);
         poll();
       }

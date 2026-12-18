@@ -249,7 +249,7 @@ class QuizAttempt(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-# Register the sandbox tables on the same metadata for Alembic and test fixtures.
+# Register the additional tables on the same metadata for Alembic and test fixtures.
 from app import billing_models as billing_models  # noqa: E402
 from app import checkout_models as checkout_models  # noqa: E402
 from app import exam_models as exam_models  # noqa: E402

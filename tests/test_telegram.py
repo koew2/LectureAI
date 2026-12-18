@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient, MockTransport, Response
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from telegram import Bot, Update
@@ -106,7 +107,8 @@ async def link(
     token = response.json()["url"].split("?start=")[1]
     assert len(token) == 43
     await service.handle(event(chat=chat, text=f"/start {token}"))
-    assert (await client.get(API, headers=headers)).json()["awaiting_code"]
+    pending = (await client.get(API, headers=headers)).json()
+    assert pending["awaiting_code"] and pending["username"] is None
     code = re.search(r"[0-9]{6}", reply(service.bot))[0]
     result = await client.post(f"{API}/confirm", headers=headers, json={"code": code})
     assert result.status_code == 200 and result.json()["linked"]
@@ -196,6 +198,67 @@ async def test_code_is_single_use_expires_and_cannot_rebind(
     ).status_code == 410
     await service.handle(event(text="/unlink"))
     assert not (await client.get(API, headers=auth_headers)).json()["linked"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://lecture.example",
+        "https://user@lecture.example",
+        "https://lecture.example/materials",
+        "https://lecture.example?redirect=elsewhere",
+        "https://lecture.example/#fragment",
+        "http://localhost:0",
+    ],
+)
+def test_bot_links_use_only_a_configured_site_origin(settings: Settings, url: str) -> None:
+    config = settings.model_dump()
+    with pytest.raises(ValidationError):
+        Settings.model_validate({**config, "telegram_public_url": url})
+    valid = Settings.model_validate({**config, "telegram_public_url": "https://lecture.example/"})
+    assert valid.telegram_public_url == "https://lecture.example"
+
+
+async def test_same_file_from_website_and_telegram_preserves_subject_and_language(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    service: TelegramService,
+    factory: Factory,
+    bot: AsyncMock,
+    settings: Settings,
+    queue: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings.billing_mode = "demo"
+    monkeypatch.setattr(FasterWhisperTranscriber, "measure_seconds", lambda *_: 44)
+    await link(client, auth_headers, service)
+    subject = await client.post(
+        "/api/v1/subjects", headers=auth_headers, json={"name": "Математика"}
+    )
+    assert subject.status_code == 201
+    fields = {"subject_id": subject.json()["id"], "language": "ru"}
+
+    async def upload() -> dict[str, Any]:
+        response = await client.post(
+            "/api/v1/lectures/upload",
+            headers=auth_headers,
+            data=fields,
+            files={"file": ("sample.mp3", b"audio")},
+        )
+        assert response.status_code == 202
+        return response.json()
+
+    quote = await upload()
+    await service.handle(event(2, audio={**VOICE, "file_name": "copy.mp3"}))
+    await service.handle(event(3, callback=button(bot)))
+    assert (await upload())["id"] == quote["id"]
+    async with factory() as session:
+        lecture = (await session.scalars(select(AudioFile))).one()
+        assert str(lecture.subject_id) == fields["subject_id"]
+        assert lecture.language == fields["language"]
+        queue.assert_called_once_with(lecture.id)
+    account = (await client.get("/api/v1/billing/account", headers=auth_headers)).json()
+    assert account["minutes_reserved"] == 1
 
 
 async def test_metered_file_needs_confirmation_and_charges_once(

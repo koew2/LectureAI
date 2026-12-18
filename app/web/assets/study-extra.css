@@ -105,6 +105,7 @@
 .exam-item:hover { color: var(--accent-ink); background: var(--wash); }
 .exam-item small { display: block; }
 .exam-item strong { font-weight: 650; }
+#workspace .exam-item > .status { grid-column: 3; margin: 0; justify-self: end; }
 .exam-heading { margin-block: 1.2rem; }
 .exam-tabs { display: flex; gap: .25rem; flex-wrap: wrap; margin-bottom: .95rem; }
 .exam-tab {
@@ -163,4 +164,6 @@
   .exam-quiz .quiz-controls .button { padding-inline: .65rem; }
   .exam-card { padding: 1.1rem; }
   .exam-item { gap: .6rem; padding-inline: 0; }
+  #workspace .exam-item > .status { grid-column: 2; justify-self: start; }
+  .exam-item { grid-template-columns: auto 1fr; }
 }

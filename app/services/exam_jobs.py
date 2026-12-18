@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.exam_models import Exam
-from app.models import AudioFile, Flashcard, LectureStatus, Quiz, Summary, User
+from app.models import AudioFile, Flashcard, LectureStatus, Quiz, Summary, Transcription, User
 from app.services.ai import AIUnavailable, relevant_context
 from app.services.event_log import add_event
 from app.services.exam_materials import (
@@ -106,10 +106,25 @@ async def _sources(session: AsyncSession, exam: Exam) -> list[Source]:
 async def _lecture_quiz(exam: Exam, source: Source, session: AsyncSession, ai: ExamAI) -> UUID:
     generated = None
     if source.quiz_id is None:
-        # Quiz creation samples the complete published outline, including the end.
+        # Fetch one recording at a time. Some legacy lectures retain only their notes.
+        transcript = await session.scalar(
+            select(Transcription.clean_text)
+            .join(AudioFile, AudioFile.id == Transcription.file_id)
+            .join(Summary, Summary.file_id == AudioFile.id)
+            .where(
+                AudioFile.id == source.lecture_id,
+                AudioFile.user_id == exam.user_id,
+                AudioFile.status == LectureStatus.completed,
+                Summary.id == source.summary_id,
+            )
+        )
+        await session.commit()
+        # Quiz creation samples the whole transcript, including the end.
         # The guide itself always consumes all chunks, not a sampled context.
-        context = relevant_context(source.content, "", chunk_chars=ai.settings.ai_chunk_chars // 6)
-        generated = await ai.generate_quiz(context, [], language=source.language)
+        size = ai.settings.ai_chunk_chars
+        context = relevant_context(transcript or source.content, "", chunk_chars=size // 8)
+        points = relevant_context("\n".join(source.points), "", chunk_chars=min(1400, size // 16))
+        generated = await ai.generate_quiz(context, [points], language=source.language)
 
     # Re-check after inference under the same lecture lock used by quiz creation
     # and card updates. A concurrent student request may have published a quiz.
@@ -152,12 +167,12 @@ async def _lecture_quiz(exam: Exam, source: Source, session: AsyncSession, ai: E
 
 def _failure(exc: Exception) -> str:
     if isinstance(exc, CollectionTooLarge):
-        return "Материал превышает лимит ИИ. Создайте подборку с меньшим числом лекций."
+        return "Материал превышает лимит ИИ. Создай подборку с меньшим числом лекций."
     if isinstance(exc, SourcesChanged):
-        return "Материалы лекций изменились. Проверьте предмет и повторите подготовку."
+        return "Материалы лекций изменились. Проверь предмет и повтори подготовку."
     if isinstance(exc, AIUnavailable):
-        return "ИИ не смог подготовить материалы. Сохранённые тесты доступны. Повторите позже."
-    return "Не удалось подготовить материалы. Повторите позже."
+        return "ИИ не смог подготовить материалы. Сохранённые тесты доступны. Повтори позже."
+    return "Не удалось подготовить материалы. Повтори позже."
 
 
 async def process_exam(
@@ -180,8 +195,15 @@ async def process_exam(
             chunks = collection_chunks(sources, settings.ai_chunk_chars, settings.ai_max_chunks)
             ai = ExamAI(settings)
             quizzes = [await _lecture_quiz(exam, source, session, ai) for source in sources]
+            # For a long set, connect the lectures before presenting the detailed
+            # sections. Only issue the extra request if *every* lecture fits in it.
+            overview = None
+            if 1 < len(chunks) < settings.ai_max_chunks and all(s.points for s in sources):
+                digest = "\n\n".join(f"{s.title}\n{s.points[0]}" for s in sources)
+                if len(digest) <= settings.ai_chunk_chars:
+                    overview = await ai.section(digest, overview=True)
             sections = [await ai.section(chunk) for chunk in chunks]
-            guide = assemble(sources, sections, quizzes)
+            guide = assemble(sources, sections, quizzes, overview)
             current = await selected_summaries(
                 session,
                 exam.user_id,

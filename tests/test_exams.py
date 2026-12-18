@@ -25,6 +25,7 @@ from app.models import (
     QuizAttempt,
     Subject,
     Summary,
+    Transcription,
     User,
 )
 from app.recovery import recover_exams
@@ -60,7 +61,9 @@ SECTION = {
 
 
 @pytest.fixture
-def publish(monkeypatch: pytest.MonkeyPatch) -> Mock:
+def publish(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Mock:
+    # Allow fixture users to exercise creation independently of checkout.
+    settings.exam_min_plan = "free"
     queue = Mock()
     monkeypatch.setattr("app.recovery.enqueue_exam", queue)
     return queue
@@ -105,6 +108,11 @@ async def _seed(factory: Factory) -> dict:
             file_path="day.wav",
             status=LectureStatus.completed,
             detected_language="ru",
+            transcription=Transcription(
+                raw_text="Исходная запись",
+                clean_text="Длинная расшифровка. " * 160 + "Конец расшифровки.",
+                timestamps_json=[],
+            ),
             summary=Summary(
                 structured_markdown="# Сутки\nВращение Земли определяет смену дня и ночи.",
                 key_points_json=["Последняя мысль второй лекции."],
@@ -171,6 +179,9 @@ async def test_exam_full_collection_progress_and_reopen(
     await process_exam(key, factory, settings)
     assert calls == completion.await_count
     chunks = [c.args[1] for c in completion.await_args_list if c.kwargs["schema"] is ExamSection]
+    transcript = json.loads(completion.await_args_list[0].args[1])["transcript"]
+    assert transcript.endswith("Конец расшифровки.")
+    assert "Год соответствует" in chunks[0] and "Последняя мысль второй лекции." in chunks[0]
     assert calls == 1 + len(chunks) and len(chunks) > 1
     assert max(map(len, chunks)) <= 1000
     assert "Конец первой." in "".join(chunks)
@@ -232,6 +243,14 @@ async def test_exam_full_collection_progress_and_reopen(
     assert calls == completion.await_count
 
 
+async def test_disabled_billing_does_not_grant_pro(
+    client: AsyncClient, auth_headers: dict, selection: dict
+) -> None:
+    catalog = (await client.get(PATH, headers=auth_headers)).json()
+    assert not catalog["can_create"] and not catalog["plans_enabled"]
+    assert (await client.post(PATH, headers=auth_headers, json=selection)).status_code == 403
+
+
 async def test_selection_owner_state_and_subscription(
     client: AsyncClient,
     auth_headers: dict,
@@ -260,6 +279,7 @@ async def test_selection_owner_state_and_subscription(
         lecture.status = LectureStatus.processing
     assert (await client.post(PATH, headers=auth_headers, json=selection)).status_code == 404
     settings.billing_mode = "demo"
+    settings.exam_min_plan = "pro"
     async with factory.begin() as session:
         lecture = await session.get(AudioFile, UUID(ids[1]))
         lecture.status = LectureStatus.completed
@@ -282,6 +302,7 @@ async def test_selection_owner_state_and_subscription(
     assert (await client.get(url, headers=auth_headers)).json()["materials"] is not None
     assert (await client.post(url + "/retry", headers=auth_headers)).status_code == 403
     settings.billing_mode = "off"
+    settings.exam_min_plan = "free"
     other = await register_and_login(client, "other@example.com")
     headers = {"Authorization": f"Bearer {other['access_token']}"}
     assert (await client.get(PATH)).status_code == 401
@@ -384,6 +405,8 @@ def test_plan_for_today_distant_and_past_dates() -> None:
     plan = study_plan(topics, today, today)
     assert len(plan) == 1 and plan[0].date == today
     assert TWO["recommendation"] in plan[0].tasks[0]
+    tip = "Повтори тему «Сутки»."
+    assert study_plan([Topic("Сутки", [tip], True, 0)], today, today)[0].tasks[0] == tip
     assert study_plan(topics, today, today - timedelta(days=1)) == []
     distant = study_plan(topics, today, date.max)
     assert len(distant) < 10 and distant[-1].date == date.max - timedelta(days=1)
