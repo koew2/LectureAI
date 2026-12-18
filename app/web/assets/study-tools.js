@@ -1,0 +1,72 @@
+export const pages = {
+  home: "Главная", subjects: "Мои предметы", lectures: "Лекции", notes: "Конспекты",
+  cards: "Карточки", tests: "Тесты", stats: "Статистика", upload: "Новая лекция",
+};
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const listPages = ["lectures", "notes", "cards", "tests", "stats"];
+
+export function studyRoute(hash) {
+  const [route, params] = hash.split("?");
+  const [root, page, id, tab] = route.split("/");
+  if (root !== "#study") return { page: "home" };
+  if (page === "lecture" && uuid.test(id)) {
+    const valid = ["summary", "transcript", "cards", "quiz", "chat"];
+    return { page, id, tab: valid.includes(tab) ? tab : "summary" };
+  }
+  if (!Object.hasOwn(pages, page)) return { page: "home" };
+  const filter = new URLSearchParams(params);
+  const subject = filter.get("subject");
+  if (listPages.includes(page) || page === "upload") {
+    return {
+      page, subject: subject === "none" || uuid.test(subject) ? subject : "",
+      q: (filter.get("q") || "").slice(0, 255),
+    };
+  }
+  return { page };
+}
+
+export function libraryQuery({ page, subject, q }, offset = 0, limit = 30) {
+  const query = new URLSearchParams({ offset, limit });
+  if (subject) query.set("subject_id", subject);
+  if (q?.trim()) query.set("q", q.trim());
+  if (listPages.includes(page) && page !== "lectures") query.set("completed_only", "true");
+  return "/lectures?" + query;
+}
+
+export function durationLabel(value) {
+  const seconds = Math.round(value);
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map((v, i) => v ? v + [" ч", " мин", " с"][i] : "").filter(Boolean).join(" ") || "0 с";
+}
+
+export function lectureCount(count) {
+  const form = ["лекция", "лекции", "лекций"];
+  const end = count % 10;
+  const many = (count % 100 >= 11 && count % 100 <= 14) || !end || end >= 5;
+  return count + " " + form[many ? 2 : end === 1 ? 0 : 1];
+}
+
+export function node(tag, value, className) {
+  const el = document.createElement(tag);
+  if (value !== undefined) el.textContent = value;
+  if (className) el.className = className;
+  return el;
+}
+
+export function button(label, action, className = "button outline small") {
+  const el = node("button", label, className);
+  el.type = "button";
+  el.addEventListener("click", action);
+  return el;
+}
+
+export function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  const use = document.createElementNS(ns, "use");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  use.setAttribute("href", "/assets/study-icons.svg#" + name);
+  svg.append(use);
+  return svg;
+}

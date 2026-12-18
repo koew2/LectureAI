@@ -13,7 +13,9 @@
   <link rel="stylesheet" href="/assets/workspace.css?v=7">
   <link rel="stylesheet" href="/assets/player.css?v=1">
   <link rel="stylesheet" href="/assets/demo.css?v=2">
-  <script type="module" src="/assets/app.js?v=10"></script>
+  <link rel="stylesheet" href="/assets/cabinet.css?v=1">
+  <link rel="stylesheet" href="/assets/quiz.css?v=1">
+  <script type="module" src="/assets/app.js?v=11"></script>
   <script type="module" src="/assets/demo.js?v=2"></script>
 </head>
 <body id="top">
@@ -35,7 +37,7 @@
         </button>
         <button type="button" id="account" class="button small">Войти</button>
         <button type="button" id="header-register" class="button small solid" aria-haspopup="dialog">Создать аккаунт</button>
-        <a id="header-library" class="button small solid" href="#workspace" hidden>Мои лекции</a>
+        <a id="header-library" class="button small primary" href="#study/upload" hidden><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#plus"/></svg>Загрузить<span>лекцию</span></a>
         <button type="button" id="menu-button" class="button small" aria-controls="navigation"
                 aria-expanded="false" aria-label="Меню"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#menu"/></svg><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#cross"/></svg></button>
       </div>
@@ -141,14 +143,50 @@
     </section>
 
     <section class="section wrap workspace" id="workspace" aria-labelledby="workspace-title">
+      <nav id="study-menu" aria-label="Личный кабинет" hidden>
+        <button id="study-toggle" type="button" aria-expanded="false" aria-controls="study-links">
+          <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#menu"/></svg>
+          <span id="study-current">Главная</span>
+          <svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#down"/></svg>
+        </button>
+        <div id="study-links">
+          <a href="#study/home"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#home"/></svg>Главная</a>
+          <a href="#study/subjects"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#folder"/></svg>Мои предметы</a>
+          <a href="#study/lectures"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#wave"/></svg>Лекции</a>
+          <a href="#study/notes"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#notes"/></svg>Конспекты</a>
+          <a href="#study/cards"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#cards"/></svg>Карточки</a>
+          <a href="#study/tests"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#test"/></svg>Тесты</a>
+          <a href="#study/stats"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#stats"/></svg>Статистика</a>
+          <button type="button" id="study-admin" hidden>Админ-панель</button>
+          <button type="button" id="study-logout"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#exit"/></svg>Выйти</button>
+        </div>
+      </nav>
       <h2 id="workspace-title">Попробуй на своей записи</h2>
       <div id="study-panel">
+        <div id="study-heading" hidden>
+          <h1 id="study-title" tabindex="-1"></h1>
+          <a id="back-library" class="text-link" href="#study/lectures" hidden><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#back"/></svg><span>К лекциям</span></a>
+        </div>
         <div id="pending-trial" class="action-row" hidden>
           <span>Несохранённые пробы в этой вкладке</span>
           <div class="action-row" id="other-trials"></div>
         </div>
+        <div id="study-error" role="alert" hidden><span></span> <button type="button" class="text-link" id="study-reload">Повторить</button></div>
+        <div id="study-stats" hidden>
+          <dl id="study-metrics"></dl>
+          <div id="study-progress">
+            <div class="progress-data">
+              <h2 id="progress-title">Твой прогресс</h2>
+              <p id="progress-intro"></p>
+              <div id="progress-tracks"></div>
+              <a class="button small outline" id="progress-action" href="#study/stats">Статистика</a>
+            </div>
+            <img src="/assets/study-desk.svg" width="320" height="210" alt="">
+          </div>
+          <p id="score-help" hidden>Каждая лекция учитывается один раз. В средний балл входит последняя попытка по каждому тесту. Прогресс относится к текущим версиям материалов.</p>
+        </div>
         <div class="workspace-grid">
-          <div class="panel">
+          <div class="panel" id="upload-panel">
             <form id="upload-form">
               <h3>Новая лекция</h3>
               <div class="upload-area" id="drop-zone">
@@ -160,6 +198,13 @@
               <div id="preview-range" hidden>
                 <p id="preview-caption" role="status"></p>
                 <progress id="preview-bar" max="300" value="0" aria-labelledby="preview-caption"></progress>
+              </div>
+              <div id="upload-subject-field" hidden>
+                <label for="upload-subject">Предмет</label>
+                <div class="subject-picker">
+                  <select id="upload-subject" name="subject_id"><option value="">Без предмета</option></select>
+                  <button class="button outline small" type="button" id="add-upload-subject">Создать</button>
+                </div>
               </div>
               <label for="upload-language">Язык записи</label>
               <select id="upload-language" name="language">
@@ -180,14 +225,33 @@
             <button type="button" class="button outline small" id="workspace-login" aria-haspopup="dialog">Войти для полной обработки</button>
           </aside>
           <div class="panel" id="library-panel" hidden>
-            <div class="panel-heading"><h3>Библиотека</h3><button type="button" id="reload-list" class="button outline small"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#refresh"/></svg>Обновить</button></div>
+            <div class="panel-heading">
+              <h3 id="library-title">Последние лекции</h3>
+              <a class="text-link" id="all-lectures" href="#study/lectures">Все лекции</a>
+              <button type="button" id="reload-list" class="button outline small"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#refresh"/></svg>Обновить</button>
+            </div>
+            <div id="library-filters">
+              <input type="search" id="lecture-search" maxlength="255" aria-label="Поиск по названию" placeholder="Поиск по названию">
+              <select id="subject-filter" aria-label="Фильтр по предмету"></select>
+            </div>
             <p id="library-notice" class="notice" role="status" hidden></p>
             <ul id="lecture-list" aria-label="Список лекций" class="lecture-list"></ul>
             <button type="button" id="more-lectures" class="button outline small" hidden>Показать ещё</button>
+            <a class="text-link" id="empty-action" href="#study/upload" hidden>Загрузить лекцию</a>
           </div>
         </div>
+        <section id="subject-panel" aria-label="Мои предметы" hidden>
+          <div class="panel-heading">
+            <h3 id="subjects-title">Мои предметы</h3>
+            <a class="text-link" id="all-subjects" href="#study/subjects">Все предметы</a>
+            <button type="button" id="new-subject" class="text-link"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#plus"/></svg>Создать предмет</button>
+          </div>
+          <p id="subjects-hint">Создай предмет, чтобы собирать лекции по одной дисциплине вместе.</p>
+          <ul id="subject-list"></ul>
+        </section>
         <section class="panel result" id="lecture-result" aria-labelledby="lecture-title" hidden>
           <div class="panel-heading"><h3 id="lecture-title" tabindex="-1"></h3><button type="button" class="button outline small" id="refresh-lecture"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#refresh"/></svg>Обновить статус</button></div>
+          <button type="button" id="lecture-subject" class="text-link" hidden><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#folder"/></svg><span></span><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#down"/></svg></button>
           <p id="lecture-notice" class="notice" role="status"></p>
           <div id="trial-actions" hidden>
             <p id="trial-info"></p>
@@ -228,6 +292,7 @@
               <button type="button" role="tab" id="tab-summary" aria-selected="true" aria-controls="view-summary" data-tab="summary">Конспект</button>
               <button type="button" role="tab" id="tab-transcript" aria-selected="false" aria-controls="view-transcript" data-tab="transcript" tabindex="-1">Расшифровка</button>
               <button type="button" role="tab" id="tab-cards" aria-selected="false" aria-controls="view-cards" data-tab="cards" tabindex="-1">Карточки</button>
+              <button type="button" role="tab" id="tab-quiz" aria-selected="false" aria-controls="view-quiz" data-tab="quiz" tabindex="-1" hidden>Тест</button>
               <button type="button" role="tab" id="tab-chat" aria-selected="false" aria-controls="view-chat" data-tab="chat" tabindex="-1">AI-тьютор</button>
             </div>
             <div id="view-summary" role="tabpanel" aria-labelledby="tab-summary">
@@ -250,8 +315,10 @@
             </div>
             <div id="view-cards" role="tabpanel" aria-labelledby="tab-cards" hidden>
               <div class="flashcard"><p id="card-count" class="muted"></p><h4 id="card-question" aria-live="polite"></h4><button type="button" class="button outline small" id="reveal-card" aria-controls="card-answer" aria-expanded="false">Показать ответ</button><p id="card-answer" hidden></p></div>
-              <div class="card-controls"><button type="button" class="button outline small" id="previous-card">← Назад</button><button type="button" class="button outline small" id="next-card">Далее →</button></div>
+              <div class="card-controls"><button type="button" class="button outline small" id="previous-card">← Назад</button><button type="button" class="button primary small" id="study-card" hidden>Отметить изученной</button><button type="button" class="button outline small" id="next-card">Далее →</button></div>
+              <p id="card-notice" class="notice" role="status" hidden></p>
             </div>
+            <div id="view-quiz" role="tabpanel" aria-labelledby="tab-quiz" hidden></div>
             <div id="view-chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
               <p class="muted" id="chat-hint">Каждый вопрос тьютор разбирает отдельно. Укажи тему в самом вопросе.</p>
               <div id="chat-log" role="log" aria-label="Диалог с тьютором"></div>
@@ -283,6 +350,23 @@
       <div class="footer-bottom"><span>CDA</span><a href="#top">Наверх ↑</a></div>
     </div>
   </footer>
+
+  <dialog id="subject-dialog" aria-labelledby="subject-dialog-title">
+    <div class="dialog-inner">
+      <button type="button" class="close" id="subject-close" aria-label="Закрыть">×</button>
+      <h2 id="subject-dialog-title">Новый предмет</h2>
+      <form id="subject-form">
+        <p id="move-name" hidden></p>
+        <label for="subject-name">Название предмета</label>
+        <input id="subject-name" maxlength="80" placeholder="Например, физика" required autocomplete="off">
+        <label for="move-to">Куда перенести лекцию</label>
+        <select id="move-to"></select>
+        <button type="button" id="create-on-move" class="text-link">Создать предмет</button>
+        <p class="notice" id="subject-notice" role="alert" hidden></p>
+        <button class="button primary" type="submit" id="subject-submit">Создать</button>
+      </form>
+    </div>
+  </dialog>
 
   <dialog id="auth-dialog" aria-labelledby="auth-title">
     <div class="dialog-inner">

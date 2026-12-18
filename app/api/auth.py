@@ -64,6 +64,7 @@ class BrowserAccess(BaseModel):
     expires_in: int
     is_admin: bool
     user_id: UUID
+    username: str | None
 
 
 def browser_access(user: User, settings: Settings) -> BrowserAccess:
@@ -73,6 +74,7 @@ def browser_access(user: User, settings: Settings) -> BrowserAccess:
         expires_in=settings.access_token_minutes * 60,
         is_admin=is_admin(user, settings),
         user_id=user.id,
+        username=user.username,
     )
 
 

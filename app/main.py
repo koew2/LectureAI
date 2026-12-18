@@ -16,7 +16,19 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.api import admin, audio, auth, docs, exports, lectures, options, trials
+from app.api import (
+    admin,
+    audio,
+    auth,
+    docs,
+    exports,
+    lectures,
+    options,
+    progress,
+    quizzes,
+    subjects,
+    trials,
+)
 from app.core.config import get_settings
 from app.db import create_session_factory
 from app.recovery import watch_lectures
@@ -96,6 +108,9 @@ app.add_middleware(SafeErrorMiddleware)
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(lectures.router, prefix="/api/v1")
+app.include_router(subjects.router, prefix="/api/v1")
+app.include_router(progress.router, prefix="/api/v1")
+app.include_router(quizzes.router, prefix="/api/v1")
 app.include_router(audio.router, prefix="/api/v1")
 app.include_router(exports.router, prefix="/api/v1")
 app.include_router(trials.router, prefix="/api/v1")

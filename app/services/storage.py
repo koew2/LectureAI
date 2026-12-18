@@ -35,7 +35,7 @@ class UploadDiskFull(MultiPartException):
 
 class AudioMultipartParser(MultiPartParser):
     def __init__(self, request: Request, stream: AsyncGenerator[bytes, None], limit: int):
-        super().__init__(request.headers, stream, max_files=1, max_fields=1)
+        super().__init__(request.headers, stream, max_files=1, max_fields=2)
         self.audio_limit = limit
         self.audio_bytes = 0
         self.header_bytes = 0
@@ -45,9 +45,10 @@ class AudioMultipartParser(MultiPartParser):
             self.audio_bytes += end - start
             if self.audio_bytes > self.audio_limit:
                 raise UploadTooLarge("Audio file is too large")
-        elif len(self._current_part.data) + end - start > 4:
-            # The only optional field is a language code or "auto".
-            raise MultiPartException("Invalid language field")
+        else:
+            limit = 36 if self._current_part.field_name == "subject_id" else 4
+            if len(self._current_part.data) + end - start > limit:
+                raise MultiPartException("Invalid upload field")
         super().on_part_data(data, start, end)
 
     def on_header_field(self, data: bytes, start: int, end: int) -> None:
@@ -119,7 +120,7 @@ async def bounded_upload_stream(
 @asynccontextmanager
 async def open_audio_upload(
     request: Request, settings: Settings
-) -> AsyncIterator[tuple[UploadFile, int, str | None]]:
+) -> AsyncIterator[tuple[UploadFile, int, str | None, UUID | None]]:
     media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if media_type != "multipart/form-data":
         raise HTTPException(status_code=422, detail="Choose an audio file")
@@ -140,11 +141,18 @@ async def open_audio_upload(
         if not isinstance(file, UploadFile) or file.size is None:
             raise HTTPException(status_code=422, detail="Choose an audio file")
         language = form.get("language")
-        if len(form.multi_items()) != (2 if language is not None else 1):
+        subject = form.get("subject_id")
+        if len(form.multi_items()) != 1 + (language is not None) + (subject is not None):
             raise HTTPException(status_code=400, detail="Invalid audio upload form")
         if language is not None and not isinstance(language, str):
             raise HTTPException(status_code=422, detail="Invalid transcription language")
-        yield file, file.size, language
+        if subject is not None and not isinstance(subject, str):
+            raise HTTPException(status_code=422, detail="Invalid subject ID")
+        try:
+            subject_id = UUID(subject) if subject is not None else None
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Invalid subject ID") from None
+        yield file, file.size, language, subject_id
     finally:
         with CancelScope(shield=True):
             await form.close()

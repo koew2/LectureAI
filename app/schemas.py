@@ -1,6 +1,7 @@
 """Validated request/response contracts exposed in OpenAPI."""
 
 import re
+import unicodedata
 from datetime import datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
@@ -121,6 +122,7 @@ class FlashcardResponse(ORMModel):
     id: UUID
     question: str
     answer: str
+    studied: bool
 
 
 class TranscriptionResponse(ORMModel):
@@ -135,8 +137,34 @@ class SummaryResponse(ORMModel):
     flashcards: list[FlashcardResponse]
 
 
+class SubjectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=80, pattern=r"^[^\x00-\x1f\x7f]+$")
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def normalize_name(cls, value: object) -> object:
+        if isinstance(value, str):
+            return unicodedata.normalize("NFC", " ".join(value.split()))
+        return value
+
+
+class SubjectResponse(BaseModel):
+    id: UUID
+    name: str
+    lecture_count: int
+
+
+class LectureSubjectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject_id: UUID | None
+
+
 class LectureListItem(ORMModel):
     id: UUID
+    subject_id: UUID | None = None
     filename: str | None
     duration: float | None
     original_duration: float | None = None
