@@ -16,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.api import admin, auth, docs, lectures, options
+from app.api import admin, audio, auth, docs, exports, lectures, options, trials
 from app.core.config import get_settings
 from app.db import create_session_factory
 from app.recovery import watch_lectures
@@ -61,15 +61,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     factory = create_session_factory(settings)
     app.state.session_factory = factory
-    redis_client: Redis | None = None
-    if settings.rate_limit_enabled:
-        redis_client = Redis.from_url(
-            settings.redis_url,
-            socket_connect_timeout=2,
-            socket_timeout=2,
-            decode_responses=True,
-        )
-        app.state.rate_limiter = RateLimiter(RedisCounterStore(redis_client))
+    # Guest access always requires shared limits, even on a local installation.
+    redis_client = Redis.from_url(
+        settings.redis_url,
+        socket_connect_timeout=2,
+        socket_timeout=2,
+        decode_responses=True,
+    )
+    app.state.rate_limiter = RateLimiter(RedisCounterStore(redis_client))
     monitor = asyncio.create_task(watch_lectures(factory, settings))
     try:
         yield
@@ -78,8 +77,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         with suppress(asyncio.CancelledError):
             await monitor
         app.state.rate_limiter = None
-        if redis_client is not None:
-            await redis_client.aclose()
+        await redis_client.aclose()
         engine = factory.kw["bind"]
         if isinstance(engine, AsyncEngine):
             await engine.dispose()
@@ -98,6 +96,9 @@ app.add_middleware(SafeErrorMiddleware)
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(lectures.router, prefix="/api/v1")
+app.include_router(audio.router, prefix="/api/v1")
+app.include_router(exports.router, prefix="/api/v1")
+app.include_router(trials.router, prefix="/api/v1")
 app.include_router(options.router, prefix="/api/v1")
 app.include_router(docs.router)
 web_dir = Path(__file__).with_name("web")

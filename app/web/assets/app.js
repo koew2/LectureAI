@@ -1,4 +1,6 @@
 import { canExportVtt, clock, exportText, fillLanguages, languageName, limitText } from "./lecture-tools.js";
+import { clearPlayer, mountPlayer } from "./player.js?v=1";
+import { readTrials, storeTrials, showOtherTrials, setUploadMode, showFileDuration, showTrialActions } from "./trial-ui.js?v=1";
 
 const byId = (id) => document.getElementById(id);
 const apiRoot = "/api/v1";
@@ -16,6 +18,7 @@ const errors = {
 };
 const tabs = [...document.querySelectorAll("[data-tab]")];
 const authDialog = byId("auth-dialog");
+const adminDialog = byId("admin-dialog");
 const authForm = byId("auth-form");
 const verifyForm = byId("verify-form");
 const username = byId("username");
@@ -79,8 +82,14 @@ let libraryOffset = 0;
 let hasMore = false;
 let activeId = null;
 let activeLecture = null;
+const trials = readTrials();
+let guestRevision = 0;
+let originalFile = null;
+let authIntent = null;
+let trialExpiryTimer;
 let detailRequest = 0;
 let pollTimer;
+let libraryTimer;
 let preferredTab = "summary";
 let cardIndex = 0;
 
@@ -89,6 +98,11 @@ function notice(id, message = "", isError = false) {
   el.textContent = message;
   el.hidden = !message;
   el.classList.toggle("error", isError);
+}
+
+function goToSection(id) {
+  if (location.hash === "#" + id) byId(id).scrollIntoView();
+  else location.hash = id;
 }
 
 function element(tag, value, className) {
@@ -120,7 +134,8 @@ async function request(path, options = {}, token) {
     }
     throw error;
   }
-  return response.status === 204 ? null : response.json();
+  if (response.status === 204) return null;
+  return options.download ? response.blob() : response.json();
 }
 
 const browserHeaders = { "X-EduFlow-Browser": "1" };
@@ -183,13 +198,16 @@ function updateAdminControls(isAdmin) {
   if (!isAdmin) closeAdminWindow();
 }
 
-function setSession(value) {
+function setSession(value, restoreTrial = true) {
+  const resume = isTrial() ? activeId : [...trials.keys()].at(-1);
   sessionRevision++;
   refreshInFlight = null;
+  if (session && session.user_id !== value?.user_id) {
+    forgetAllTrials();
+  }
   session = value;
   updateAdminControls(value?.is_admin);
-  byId("guest-panel").hidden = !!value;
-  byId("study-panel").hidden = !value;
+  setUploadMode(!!value);
   byId("account").textContent = value ? "Выйти" : "Войти";
   byId("header-register").hidden = !!value;
   byId("header-library").hidden = !value;
@@ -198,25 +216,37 @@ function setSession(value) {
   lectures = [];
   libraryOffset = 0;
   hasMore = false;
-  activeId = null;
-  activeLecture = null;
-  clearTimeout(pollTimer);
+  clearResult();
   chatByLecture.clear();
-  resetLectureExtras();
-  byId("lecture-result").hidden = true;
-  byId("lecture-content").hidden = true;
-  for (const id of ["lecture-title", "summary-content", "key-points", "transcript-content", "card-question", "card-answer", "chat-log"]) {
-    byId(id).replaceChildren();
-  }
-  notice("lecture-notice");
-  notice("chat-notice");
   notice("library-notice");
+  showFileDuration(null);
   byId("upload-form").reset();
   byId("chat-form").reset();
   updateChatControls();
   notice("upload-notice");
   renderLibrary();
   if (value) void loadLibrary();
+  if (restoreTrial && isTrial(resume) && !logoutPending) openLecture(resume, null, false);
+  else showOtherTrials(trials, activeId, openLecture);
+}
+
+function clearResult() {
+  activeId = null;
+  activeLecture = null;
+  clearPlayer();
+  clearTimeout(trialExpiryTimer);
+  clearTimeout(pollTimer);
+  resetLectureExtras();
+  byId("lecture-result").hidden = true;
+  byId("lecture-content").hidden = true;
+  byId("trial-actions").hidden = true;
+  for (const id of ["trial-info", "lecture-title", "summary-content", "key-points", "transcript-content", "card-question", "card-answer", "chat-log"]) {
+    byId(id).replaceChildren();
+  }
+  notice("lecture-notice");
+  notice("chat-notice");
+  notice("trial-notice");
+  notice("export-notice");
 }
 
 function authMode(create) {
@@ -226,7 +256,12 @@ function authMode(create) {
   verifyForm.hidden = true;
   verifyForm.reset();
   byId("auth-title").textContent = create ? "Создать аккаунт" : "Войти";
-  byId("auth-hint").hidden = create;
+  byId("auth-hint").hidden = create && !authIntent;
+  byId("auth-hint").textContent = authIntent === "save"
+    ? "После входа проба сохранится в твоей библиотеке."
+    : authIntent === "full"
+      ? "После входа выбери исходную запись и подтверди полную обработку."
+      : "Войди, чтобы сохранить материалы в библиотеке и обрабатывать записи целиком.";
   byId("auth-submit").textContent = create ? "Получить код" : "Войти";
   byId("resume-code").hidden = !create;
   clearTimeout(resendTimer);
@@ -298,19 +333,32 @@ async function login(email, secret) {
   const pair = await request("/auth/login", {
     ...browserPost, body: new URLSearchParams({ username: email, password: secret }),
   });
-  setSession(timedAccess(pair));
+  const intent = authIntent;
+  const saveId = intent === "save" && isTrial() ? activeId : null;
+  const selection = intent === "upload" && fileInput.files.length
+    ? { file: fileInput.files[0], language: byId("upload-language").value } : null;
+  setSession(timedAccess(pair), !saveId);
   announceSession("login");
   notice("session-notice");
   authDialog.close();
-  location.hash = "workspace";
+  if (saveId) {
+    await claimTrial(saveId);
+    return;
+  }
+  if (intent === "full" || selection) {
+    prepareFullUpload(selection);
+    return;
+  }
+  goToSection("workspace");
   fileInput.focus({ preventScroll: true });
 }
 
-function showAuth(create = false) {
+function showAuth(create = false, intent = null) {
   if (loggingOut || logoutPending) {
     void finishLogout();
     return;
   }
+  authIntent = intent;
   authMode(create);
   authDialog.showModal();
 }
@@ -333,6 +381,7 @@ function readPendingLogout() {
 
 function hideSession(pending) {
   logoutPending = pending;
+  forgetAllTrials();
   if (authDialog.open) authDialog.close();
   setSession(null);
   username.value = byId("email").value = "";
@@ -391,7 +440,7 @@ async function restoreSession() {
 
 function syncSession(action) {
   if (action === "login") {
-    hideSession(false);
+    if (session) hideSession(false);
     void restoreSession();
   } else if (action === "pending" && logoutPending) {
     return;
@@ -421,28 +470,29 @@ byId("menu-account").addEventListener("click", () => {
 });
 
 function closeAdminWindow() {
-  adminWindow?.close();
+  adminDialog.close();
+  adminDialog.querySelector("iframe")?.remove();
   adminWindow = null;
   adminRequestId = null;
 }
 
 window.addEventListener("pagehide", closeAdminWindow);
+adminDialog.addEventListener("cancel", closeAdminWindow);
+byId("close-admin").addEventListener("click", closeAdminWindow);
 byId("open-admin").addEventListener("click", () => {
-  if (!session?.is_admin) return;
-  if (adminWindow && !adminWindow.closed) {
-    adminWindow.focus();
-    return;
-  }
-  adminWindow = window.open("/admin", "eduflow-admin", "popup,width=1100,height=760");
-  if (!adminWindow) {
-    byId("workspace").scrollIntoView();
-    notice("library-notice", "Разреши всплывающее окно для LectureAI и нажми кнопку ещё раз.", true);
-  }
+  if (!session?.is_admin || adminDialog.open) return;
+  const frame = element("iframe");
+  frame.title = "Журналы LectureAI";
+  frame.src = "/admin";
+  adminDialog.append(frame);
+  adminWindow = frame.contentWindow;
+  adminDialog.showModal();
 });
 
 window.addEventListener("message", async (event) => {
   if (event.origin !== location.origin || !adminWindow || event.source !== adminWindow) return;
   const { type, requestId, result, level, before, view = "processing" } = event.data || {};
+  if (type === "eduflow-admin-close") return closeAdminWindow();
   if (type !== "eduflow-admin-history" || !Number.isSafeInteger(requestId) || requestId < 1) return;
   if (!["processing", "events"].includes(view)) return;
   if (view === "processing" && !["all", "completed", "failed"].includes(result)) return;
@@ -464,11 +514,10 @@ window.addEventListener("message", async (event) => {
   }
 });
 
-byId("workspace-login").addEventListener("click", () => showAuth());
-byId("start-lecture").addEventListener("click", (event) => {
-  if (session || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  showAuth();
+byId("workspace-login").addEventListener("click", () => showAuth(false, "upload"));
+document.addEventListener("start-trial", () => {
+  goToSection("workspace");
+  fileInput.focus({ preventScroll: true });
 });
 byId("switch-auth").addEventListener("click", () => {
   authMode(!!pendingRegistration || !registration);
@@ -480,6 +529,7 @@ authDialog.addEventListener("cancel", (event) => {
   if (authBusy) event.preventDefault();
 });
 authDialog.addEventListener("close", () => {
+  authIntent = null;
   clearTimeout(resendTimer);
   if (!pendingRegistration || session) username.value = "";
   pendingRegistration = null;
@@ -628,6 +678,100 @@ function resetLectureExtras() {
   notice("retry-notice");
 }
 
+function isTrial(id = activeId) {
+  return trials.has(id);
+}
+
+function resultPath(id = activeId) {
+  return (isTrial(id) ? "/trials/" : "/lectures/") + id;
+}
+
+function requestResult(id, suffix = "", options = {}) {
+  const path = resultPath(id) + suffix;
+  return isTrial(id)
+    ? request(path, { ...options, headers: { ...options.headers, ...browserHeaders } })
+    : authorized(path, options);
+}
+
+function forgetAllTrials() {
+  guestRevision++;
+  trials.clear();
+  originalFile = null;
+  storeTrials(trials);
+  showOtherTrials(trials, null, openLecture);
+  clearTimeout(trialExpiryTimer);
+}
+
+function forgetTrial(id) {
+  trials.delete(id);
+  storeTrials(trials);
+  if (activeId === id) clearTimeout(trialExpiryTimer);
+  showOtherTrials(trials, activeId, openLecture);
+}
+
+function trialUnavailable(id) {
+  forgetTrial(id);
+  if (originalFile?.id === id) originalFile = null;
+  if (activeId === id) clearResult();
+  notice("upload-notice", "Проба больше недоступна в этой вкладке. Загрузи запись снова или открой сохранённую лекцию в библиотеке.", true);
+}
+
+async function claimTrial(id = activeId) {
+  const current = session;
+  if (!isTrial(id) || !current) return;
+  if (activeId === id) {
+    detailRequest++;
+    clearTimeout(pollTimer);
+    byId("refresh-lecture").disabled = true;
+  }
+  byId("save-trial").disabled = true;
+  notice("trial-notice", "Сохраняем пробу…");
+  try {
+    await authorized(`/trials/${id}/claim`, browserPost);
+    if (session !== current || !isTrial(id)) return;
+    forgetTrial(id);
+    void loadLibrary();
+    notice("upload-notice", "Проба сохранена в библиотеке.");
+    if (!activeId || id === activeId) {
+      openLecture(id, originalFile?.id === id ? originalFile.file.name : null);
+      notice("lecture-notice", "Проба сохранена в библиотеке.");
+    }
+  } catch (error) {
+    if (session !== current || !isTrial(id)) return;
+    if (error.status === 404) {
+      void loadLibrary();
+      return trialUnavailable(id);
+    }
+    if (!activeId) openLecture(id);
+    const message = error.detail === "Account audio storage quota exceeded"
+      ? "Лимит хранения аудио в аккаунте исчерпан." : error.message;
+    notice("trial-notice", message, true);
+    byId("lecture-result").scrollIntoView();
+  } finally {
+    byId("save-trial").disabled = false;
+    if (id === activeId) byId("refresh-lecture").disabled = false;
+  }
+}
+
+function prepareFullUpload(selection = null) {
+  const selected = selection || (originalFile?.id === activeId ? originalFile : null);
+  if (selected) {
+    const transfer = new DataTransfer();
+    transfer.items.add(selected.file);
+    fileInput.files = transfer.files;
+    byId("upload-language").value = selected.language;
+  } else fileInput.value = "";
+  goToSection("workspace");
+  (selected ? byId("submit-upload") : fileInput).focus({ preventScroll: true });
+  notice("upload-notice", selected
+    ? "Исходная запись выбрана. Нажми «Начать обработку», чтобы добавить полную лекцию отдельно."
+    : "Выбери исходную запись. Полная лекция появится в библиотеке отдельно.");
+}
+
+byId("save-trial").addEventListener("click", () => session ? claimTrial() : showAuth(true, "save"));
+byId("login-trial").addEventListener("click", () => showAuth(false, "save"));
+byId("full-recording").addEventListener("click", () => session ? prepareFullUpload() : showAuth(false, "full"));
+
 function renderLectureActions(lecture) {
   const review = lecture.status === "needs_review";
   const failed = lecture.status === "failed";
@@ -641,7 +785,7 @@ function renderLectureActions(lecture) {
     info.textContent = languageName(language) + (probability == null
       ? " · язык записи" : " · уверенность распознавания " + Math.round(probability * 100) + "%");
   }
-  byId("lecture-actions").hidden = isProcessing(lecture);
+  byId("lecture-actions").hidden = isProcessing(lecture) || (isTrial(lecture.id) && !lecture.original_duration);
   byId("review-preview").hidden = !review;
   const sample = lecture.transcription?.clean_text || "";
   byId("review-sample").textContent = review ? sample.slice(0, 300) + (sample.length > 300 ? "…" : "") : "";
@@ -666,30 +810,42 @@ function renderLectureActions(lecture) {
 async function retryLecture(action) {
   const current = session;
   const id = activeId;
-  if (!id || !current || retryingId === id || !activeLecture || isProcessing(activeLecture)) return;
+  if (!id || (!current && !isTrial(id)) || retryingId === id || !activeLecture || isProcessing(activeLecture)) return;
   retryingId = id;
   renderLectureActions(activeLecture);
   notice("retry-notice", "Передаём задание на обработку…");
   try {
-    await authorized("/lectures/" + id + "/retry", json(action));
+    const queued = await requestResult(id, "/retry", json(action));
     if (current !== session) return;
     if (action.language && chatByLecture.has(id)) {
       const draft = getChat(id).question;
       chatByLecture.delete(id);
       getChat(id).question = draft;
     }
-    void loadLibrary();
-    if (activeId !== id) return;
+    if (activeId !== id) {
+      updateLibraryStatus(queued);
+      scheduleLibraryPoll();
+      return;
+    }
     cardIndex = 0;
     byId("language-picker").open = false;
     byId("lecture-actions").hidden = true;
     notice("retry-notice");
     preferredTab = "summary";
+    // Keep polling even if the first status request after an accepted retry fails.
+    if (activeLecture && isProcessing(queued)) {
+      displayLecture({ ...activeLecture, status: queued.status, stalled: false, error_message: null });
+    }
     await loadLecture();
   } catch (error) {
     if (current !== session || activeId !== id) return;
-    if (error.status === 409) { notice("retry-notice"); await loadLecture(); }
-    else notice("retry-notice", error.message, true);
+    if (error.status === 409) {
+      notice("retry-notice");
+      if (error.detail === "Lecture is already queued" && activeLecture) {
+        displayLecture({ ...activeLecture, status: "pending", stalled: false, error_message: null });
+      }
+      await loadLecture();
+    } else notice("retry-notice", error.message, true);
   } finally {
     if (current === session && retryingId === id) {
       retryingId = null;
@@ -709,6 +865,52 @@ function lectureName(lecture) {
   return lecture.filename || `Лекция ${lecture.id.slice(0, 8)}`;
 }
 
+function statusBadge(lecture) {
+  return element("span", lecture.stalled ? "Задержка" : states[lecture.status], `status ${lecture.status}`);
+}
+
+function updateLibraryStatus(data) {
+  const index = lectures.findIndex((item) => item.id === data.id);
+  if (index < 0) return;
+  const item = lectures[index];
+  if (item.status === data.status && item.stalled === !!data.stalled) return;
+  item.status = data.status;
+  item.stalled = !!data.stalled;
+  // Keep the focused button and the list's scroll position during automatic updates.
+  byId("lecture-list").children[index].querySelector(".status").replaceWith(statusBadge(item));
+}
+
+function scheduleLibraryPoll() {
+  clearTimeout(libraryTimer);
+  if (!session || !lectures.some((item) => item.id !== activeId && isProcessing(item))) return;
+  libraryTimer = setTimeout(pollOtherLectures, 8000);
+}
+
+async function pollOtherLectures() {
+  const run = libraryRequest;
+  const current = session;
+  const pending = new Set();
+  const offsets = new Set();
+  lectures.forEach((item, index) => {
+    if (item.id === activeId || !isProcessing(item)) return;
+    pending.add(item.id);
+    offsets.add(index - index % pageSize);
+  });
+  try {
+    for (const offset of offsets) {
+      const items = await authorized(`/lectures?offset=${offset}&limit=${pageSize}`);
+      if (run !== libraryRequest || current !== session) return;
+      for (const item of items) {
+        if (item.id !== activeId && pending.has(item.id)) updateLibraryStatus(item);
+      }
+    }
+  } catch {
+    // A background refresh must not replace the visible library with a network error.
+  } finally {
+    if (run === libraryRequest && current === session) scheduleLibraryPoll();
+  }
+}
+
 function renderLibrary() {
   const list = byId("lecture-list");
   list.replaceChildren();
@@ -717,14 +919,16 @@ function renderLibrary() {
     row.type = "button";
     if (lecture.id === activeId) row.setAttribute("aria-current", "true");
     const title = element("span");
-    title.append(element("strong", lectureName(lecture)), element("small", new Date(lecture.created_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })));
-    row.append(title, element("span", lecture.stalled ? "Задержка" : states[lecture.status], `status ${lecture.status}`));
+    const date = new Date(lecture.created_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" });
+    title.append(element("strong", lectureName(lecture)), element("small", lecture.original_duration > 300 ? "Первые 5 мин · " + date : date));
+    row.append(title, statusBadge(lecture));
     row.addEventListener("click", () => openLecture(lecture.id));
     const item = element("li");
     item.append(row);
     list.append(item);
   }
   byId("more-lectures").hidden = !hasMore;
+  scheduleLibraryPoll();
 }
 
 async function loadLibrary(append = false) {
@@ -743,7 +947,10 @@ async function loadLibrary(append = false) {
     renderLibrary();
     notice("library-notice", lectures.length ? "" : "Здесь появятся загруженные лекции.");
   } catch (error) {
-    if (session === current && run === libraryRequest) notice("library-notice", error.message, true);
+    if (session === current && run === libraryRequest) {
+      notice("library-notice", error.message, true);
+      scheduleLibraryPoll();
+    }
   } finally {
     if (run === libraryRequest) controls.forEach((control) => { control.disabled = false; });
   }
@@ -762,12 +969,16 @@ dropZone.addEventListener("drop", (event) => {
   const selection = new DataTransfer();
   selection.items.add(event.dataTransfer.files[0]);
   fileInput.files = selection.files;
-  notice("upload-notice");
+  fileInput.dispatchEvent(new Event("change"));
 });
-fileInput.addEventListener("change", () => notice("upload-notice"));
+fileInput.addEventListener("change", () => {
+  notice("upload-notice");
+  if (!session) showFileDuration(fileInput.files[0]);
+});
 byId("upload-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const current = session;
+  const revision = guestRevision;
   const file = fileInput.files[0];
   if (!file || !/\.(mp3|wav|m4a)$/i.test(file.name) || !file.size) {
     notice("upload-notice", "Выбери непустой файл MP3, WAV или M4A.", true);
@@ -784,16 +995,27 @@ byId("upload-form").addEventListener("submit", async (event) => {
   submit.disabled = fileInput.disabled = byId("upload-language").disabled = true;
   notice("upload-notice", "Отправляем запись…");
   try {
-    const result = await authorized("/lectures/upload", { method: "POST", body: data });
-    if (session !== current) return;
+    const result = current
+      ? await authorized("/lectures/upload", { method: "POST", body: data })
+      : await request("/trials/upload", { ...browserPost, body: data });
+    if (current ? session !== current : guestRevision !== revision) return;
     fileInput.value = "";
-    notice("upload-notice", "Запись добавлена в библиотеку. О результате обработки сообщим по почте.");
-    void loadLibrary();
+    if (current) {
+      notice("upload-notice", "Запись добавлена в библиотеку. О результате обработки сообщим по почте.");
+      void loadLibrary();
+    } else {
+      trials.set(result.id, Date.now());
+      storeTrials(trials);
+      originalFile = { id: result.id, file, language: data.get("language") };
+      notice("upload-notice", "Запись принята. Проба появится ниже.");
+      showFileDuration(null);
+    }
     openLecture(result.id, file.name);
   } catch (error) {
     if (session !== current) return;
     const message = {
       409: "Лимит хранения аудио в аккаунте исчерпан.",
+      429: `Лимит обработок исчерпан. Попробуй через ${Math.ceil((error.retryAfter || 60) / 60)} мин.`,
       507: "На сервере мало места. Попробуй загрузить запись позже.",
     }[error.status];
     notice("upload-notice", message || error.message, true);
@@ -802,12 +1024,10 @@ byId("upload-form").addEventListener("submit", async (event) => {
   }
 });
 
-function openLecture(id, filename) {
+function openLecture(id, filename, scroll = true) {
+  clearResult();
   activeId = id;
-  activeLecture = null;
-  byId("lecture-actions").hidden = true;
-  byId("language-picker").open = false;
-  notice("retry-notice");
+  showOtherTrials(trials, id, openLecture);
   cardIndex = 0;
   byId("chat-form").reset();
   byId("question").value = chatByLecture.get(id)?.question || "";
@@ -817,8 +1037,10 @@ function openLecture(id, filename) {
   byId("lecture-title").textContent = filename || lectureName(lectures.find((item) => item.id === id) || { id });
   notice("lecture-notice", "Загружаем лекцию…");
   renderLibrary();
-  byId("lecture-result").scrollIntoView();
-  byId("lecture-title").focus({ preventScroll: true });
+  if (scroll) {
+    byId("lecture-result").scrollIntoView();
+    byId("lecture-title").focus({ preventScroll: true });
+  }
   void loadLecture();
 }
 
@@ -826,9 +1048,29 @@ function isProcessing(lecture) {
   return lecture?.status === "pending" || lecture?.status === "processing";
 }
 
+function displayLecture(data) {
+  const previous = activeLecture;
+  activeLecture = data;
+  updateLibraryStatus(data);
+  byId("lecture-title").textContent = lectureName(data);
+  notice("lecture-notice", statusText(data), data.status === "failed");
+  showTrialActions(data, !!session);
+  if (originalFile?.id === data.id) originalFile.language = data.language;
+  if (isTrial(data.id) && data.trial_expires_at) {
+    clearTimeout(trialExpiryTimer);
+    trialExpiryTimer = setTimeout(() => trialUnavailable(data.id), Math.max(0, Date.parse(data.trial_expires_at) - Date.now()));
+  }
+  renderLectureActions(data);
+  const changed = !previous || previous.status !== data.status || previous.updated_at !== data.updated_at;
+  if (!data.transcription) {
+    byId("lecture-content").hidden = true;
+    clearPlayer();
+  } else if (changed || !previous?.transcription) renderResults(data);
+}
+
 async function loadLecture() {
   clearTimeout(pollTimer);
-  if (!activeId || !session) return;
+  if (!activeId || (!session && !isTrial())) return;
   if (loggingOut) {
     pollTimer = setTimeout(loadLecture, 3500);
     return;
@@ -839,21 +1081,13 @@ async function loadLecture() {
   const refresh = byId("refresh-lecture");
   refresh.disabled = true;
   try {
-    const data = await authorized(`/lectures/${id}`);
-    if (session !== current || run !== detailRequest) return;
-    const previous = activeLecture;
-    activeLecture = data;
-    lectures = lectures.map((item) => item.id === id ? data : item);
-    renderLibrary();
-    byId("lecture-title").textContent = lectureName(data);
-    notice("lecture-notice", statusText(data), data.status === "failed");
-    renderLectureActions(data);
-    const changed = !previous || previous.status !== data.status || previous.updated_at !== data.updated_at;
-    if (!data.transcription) byId("lecture-content").hidden = true;
-    else if (changed || !previous?.transcription) renderResults(data);
+    const data = await requestResult(id);
+    if (session !== current || run !== detailRequest || id !== activeId) return;
+    displayLecture(data);
     if (isProcessing(data)) pollTimer = setTimeout(loadLecture, data.stalled ? 15000 : 3500);
   } catch (error) {
-    if (session !== current || run !== detailRequest) return;
+    if (session !== current || run !== detailRequest || id !== activeId) return;
+    if (error.status === 404 && isTrial(id)) return trialUnavailable(id);
     if (loggingOut) {
       pollTimer = setTimeout(loadLecture, 3500);
       return;
@@ -893,7 +1127,8 @@ function statusText(lecture) {
     }
     return "Не удалось обработать запись. Повтори обработку позже или измени язык.";
   }
-  return lecture.duration == null ? "Готово" : `Готово · ${clock(lecture.duration)}`;
+  return lecture.duration == null || lecture.trial_expires_at || lecture.original_duration > 300
+    ? "Готово" : `Готово · ${clock(lecture.duration)}`;
 }
 
 byId("refresh-lecture").addEventListener("click", loadLecture);
@@ -928,7 +1163,7 @@ for (const link of document.querySelectorAll("[data-result-view]")) {
     if (!activeLecture?.transcription || byId(`tab-${view}`).hidden) return;
     selectTab(view);
     event.preventDefault();
-    location.hash = "lecture-result";
+    goToSection("lecture-result");
     byId(`tab-${view}`).focus({ preventScroll: true });
   });
 }
@@ -969,15 +1204,21 @@ function renderResults(lecture) {
   const transcript = lecture.transcription;
   const tabList = byId("tab-transcript").parentElement;
   byId("previous-notes").hidden = !summary || ready;
+  byId("summary-exports").hidden = !ready;
   tabList.classList.toggle("transcript-only", !summary);
   for (const tab of tabs) {
-    tab.hidden = tab.dataset.tab === "chat" ? !ready : !summary && tab.dataset.tab !== "transcript";
+    tab.hidden = tab.dataset.tab === "chat" ? (!ready || isTrial(lecture.id)) : !summary && tab.dataset.tab !== "transcript";
   }
   if (summary) {
     renderMarkdown(byId("summary-content"), summary.structured_markdown);
-    byId("key-points").replaceChildren(...summary.key_points_json.map((point) => element("li", point)));
+    byId("view-summary").classList.toggle("compact-summary", summary.structured_markdown.length < 750);
+    const points = byId("key-points");
+    const outline = summary.key_points_json.map((point) => "- " + point).join("\n");
+    const onlyOutline = summary.structured_markdown.endsWith("\n\n" + outline);
+    points.hidden = byId("key-points-title").hidden = onlyOutline;
+    points.replaceChildren(...summary.key_points_json.map((point) => element("li", point)));
     renderCard();
-    if (ready) renderChat();
+    if (ready && !isTrial(lecture.id)) renderChat();
   }
   const parts = transcript.timestamps_json || [];
   const segments = parts.map((part) => {
@@ -992,6 +1233,32 @@ function renderResults(lecture) {
   const available = !byId(`tab-${preferredTab}`).hidden;
   selectTab(available ? preferredTab : "transcript", available);
   byId("lecture-content").hidden = false;
+  mountPlayer(lecture, apiRoot + resultPath(lecture.id) + "/audio", () => selectTab("transcript"));
+}
+
+async function downloadSummary(format) {
+  const id = activeId;
+  const current = session;
+  if (!id || activeLecture?.status !== "completed") return;
+  const button = byId("download-" + format);
+  button.disabled = true;
+  notice("export-notice", "Готовим файл…");
+  try {
+    const blob = await requestResult(id, "/summary." + format, { download: true });
+    if (session !== current || activeId !== id) return;
+    const url = URL.createObjectURL(blob);
+    const link = element("a");
+    link.href = url;
+    link.download = lectureName(activeLecture).replace(/\.[^.]+$/, "") + " — конспект." + format;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    notice("export-notice");
+  } catch (error) {
+    if (session === current && activeId === id) notice("export-notice", error.message, true);
+  } finally { button.disabled = false; }
+}
+for (const format of ["pdf", "docx"]) {
+  byId("download-" + format).addEventListener("click", () => downloadSummary(format));
 }
 
 function downloadTranscript(format) {

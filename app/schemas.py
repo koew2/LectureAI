@@ -1,10 +1,12 @@
 """Validated request/response contracts exposed in OpenAPI."""
 
+import re
 from datetime import datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     EmailStr,
@@ -16,6 +18,7 @@ from pydantic import (
 )
 
 from app.models import LectureStatus
+from app.services.anchors import match_points
 
 
 class ORMModel(BaseModel):
@@ -80,10 +83,25 @@ class FlashcardData(BaseModel):
     answer: str = Field(min_length=1, max_length=8000)
 
 
+def _summary_markdown(value: str) -> str:
+    """Recover line breaks in generated notes, including previously saved results."""
+    if not value.startswith("#") or "\n" in value or "`" in value:
+        return value
+    text = re.sub(r"<br\s*/?>", "\n", value, flags=re.IGNORECASE).strip()
+    # Some providers drop the escape before a newline in a Russian bullet list.
+    text = re.sub(r"(?<=[а-яА-ЯёЁ.!?])n(?=-\s+[А-ЯЁ])", "\n", text)
+    if "\n" not in text and re.search(r"\w\{$", text):
+        text = text[:-1]
+    return text
+
+
+SummaryMarkdown = Annotated[str, AfterValidator(_summary_markdown)]
+
+
 class StudyNotes(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    structured_markdown: str = Field(min_length=1, max_length=100000)
+    structured_markdown: SummaryMarkdown = Field(min_length=1, max_length=100000)
     key_points_json: list[Annotated[str, StringConstraints(min_length=1)]] = Field(
         min_length=1, max_length=100
     )
@@ -112,7 +130,7 @@ class TranscriptionResponse(ORMModel):
 
 
 class SummaryResponse(ORMModel):
-    structured_markdown: str
+    structured_markdown: SummaryMarkdown
     key_points_json: list[str]
     flashcards: list[FlashcardResponse]
 
@@ -121,6 +139,7 @@ class LectureListItem(ORMModel):
     id: UUID
     filename: str | None
     duration: float | None
+    original_duration: float | None = None
     status: LectureStatus
     created_at: datetime
     updated_at: datetime
@@ -148,6 +167,19 @@ class LectureResponse(LectureListItem):
     error_message: str | None
     transcription: TranscriptionResponse | None
     summary: SummaryResponse | None
+    point_segments: list[int | None] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def locate_points(self) -> Self:
+        if self.summary and self.transcription and self.status == LectureStatus.completed:
+            self.point_segments = match_points(
+                self.summary.key_points_json, self.transcription.timestamps_json
+            )
+        return self
+
+
+class TrialResponse(LectureResponse):
+    trial_expires_at: datetime
 
 
 class AdminProcessingItem(BaseModel):

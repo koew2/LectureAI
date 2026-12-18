@@ -1,4 +1,66 @@
-/* Upload and library */
+#admin-dialog {
+  width: min(1100px, 96vw);
+  max-width: 100%;
+  height: min(900px, 96dvh);
+  overflow: hidden;
+}
+
+#admin-dialog[open] { display: flex; flex-direction: column; }
+#close-admin { align-self: flex-end; margin: .5rem 1rem; }
+#admin-dialog iframe { width: 100%; min-height: 0; flex: 1; border: 0; }
+
+/* Trial and upload */
+#audio-formats { grid-column: 1 / -1; color: var(--muted); text-wrap: balance; }
+#audio-formats .icon { width: 1.15rem; height: 1.15rem; color: var(--accent-ink); }
+#guest-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  padding: clamp(1.3rem, 3.8vw, 3rem);
+  border-radius: 1.4rem;
+  background: var(--accent-surface);
+  text-wrap: pretty;
+}
+#guest-panel h3 { font-size: clamp(1.5rem, 2.4vw, 2.1rem); }
+#guest-panel p, #trial-info { color: var(--ink); }
+#guest-panel p { max-width: 46ch; }
+#preview-range { width: 100%; margin-bottom: 1rem; }
+#preview-caption { margin: 0; color: var(--ink); font-weight: 630; font-variant-numeric: tabular-nums; }
+#preview-bar { width: 100%; accent-color: var(--accent-ink); height: .75rem; }
+#trial-actions, #pending-trial {
+  background: var(--accent-surface);
+  border-radius: 1rem;
+  margin-block: 1rem;
+  padding: 1rem 1.2rem;
+  font-size: .95rem;
+}
+#trial-info { margin: 0; }
+#trial-info:has(+ .action-row button:not([hidden])) { margin-bottom: .7rem; }
+#summary-exports {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem;
+  grid-column: 1 / -1;
+  margin-bottom: 1.2rem;
+  color: var(--muted);
+  font-size: .92rem;
+}
+#export-notice.error { color: var(--error-ink); }
+@media (min-width: 761px) and (max-width: 1090px) {
+  .hero-actions .button { padding-inline: .62rem; gap: .38rem; font-size: clamp(.85rem, 1.55vw, .96rem); }
+  .hero-actions .button .icon { width: 1.05rem; }
+}
+@media (min-width: 761px) and (max-width: 880px) {
+  .hero-actions .button .icon { display: none; }
+}
+@media (max-width: 490px) {
+  .hero-actions { width: 100%; grid-template-columns: 1fr; }
+  .hero-actions .button { font-size: .96rem; }
+  .hero-actions .button .icon { display: block; }
+  #summary-exports > span { width: 100%; }
+}
 #study-panel {
   --workspace-gap: clamp(1rem, 2vw, 1.5rem);
   --note: #fff6cf;
@@ -353,13 +415,14 @@
 #view-summary {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(15rem, .45fr);
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto auto 1fr;
   column-gap: clamp(1.5rem, 3vw, 3rem);
   line-height: 1.68;
 }
 
 #summary-content {
-  grid-row: 1 / 3;
+  grid-row: 2 / 4;
+  grid-column: 1;
   max-width: 76ch;
 }
 
@@ -403,7 +466,22 @@
 }
 
 #key-points li::marker { color: var(--note-ink); }
-#view-summary:has(#key-points:empty) { display: block; }
+#view-summary > h4 { grid-row: 2; }
+#key-points { grid-row: 3; }
+#view-summary:has(#key-points[hidden]) { display: block; }
+#view-summary:has(#key-points:empty), #view-summary.compact-summary { display: block; }
+.compact-summary #summary-content { max-width: 80ch; margin-bottom: 1.4rem; }
+@media (min-width: 801px) {
+  .compact-summary #key-points {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    column-gap: 2rem;
+    row-gap: 1rem;
+  }
+  .compact-summary #key-points li + li { margin-top: 0; }
+}
+#pending-trial { overflow-wrap: anywhere; }
+#other-trials { max-height: 10rem; overflow: auto; padding: .3rem; }
 #view-summary:has(#key-points:empty) > h4, #key-points:empty { display: none; }
 
 #view-transcript, #view-chat { max-width: 54rem; }
@@ -510,6 +588,7 @@
 
 @media (max-width: 800px) {
   #workspace .workspace-grid, #view-summary { grid-template-columns: minmax(0, 1fr); }
+  #view-summary > h4, #key-points, #summary-content { grid-row: auto; }
   #upload-form h3 { min-height: 0; }
   #lecture-list { max-height: 25rem; }
   #summary-content { margin-bottom: 1rem; }
@@ -525,6 +604,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  #workspace .result-tabs:has(#tab-chat[hidden]) #tab-cards { grid-column: 1 / -1; }
   #workspace .result-tabs.transcript-only { grid-template-columns: 1fr; }
   #workspace .lecture-row {
     display: grid;

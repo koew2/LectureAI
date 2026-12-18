@@ -8,13 +8,13 @@
   <script src="/assets/theme.js?v=4"></script>
   <link rel="stylesheet" href="/assets/styles.css?v=8">
   <link rel="stylesheet" href="/assets/admin.css?v=1">
-  <script type="module" src="/assets/admin.js?v=4"></script>
+  <script type="module" src="/assets/admin.js?v=6"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">К содержанию</a>
   <header class="site-header">
     <div class="wrap header-inner">
-      <a class="brand" href="/" target="_blank" rel="noopener" aria-label="LectureAI, на главную">
+      <a class="brand" href="/" target="_top" aria-label="LectureAI, на главную">
         <img class="brand-mark" src="/assets/lectureai.svg" width="15" height="25" alt="">
         <span>Lecture<b>AI</b></span>
       </a>
@@ -23,8 +23,8 @@
                 aria-label="Тёмная тема" aria-pressed="false" title="Включить тёмную тему" hidden>
           <span class="theme-icon" aria-hidden="true"></span>
         </button>
-        <a class="button outline small" id="api-docs" href="/docs" target="_blank"
-           aria-label="Документация API" rel="noopener" hidden>
+        <a class="button outline small" id="api-docs" href="/docs" target="_top"
+           aria-label="Документация API" hidden>
           <span><span class="docs-title">Документация </span>API</span>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M5 19 19 5M6 5h13v13"/>
@@ -142,7 +142,7 @@
     </div>
 
     <p id="admin-notice" class="notice" role="status">Войди в аккаунт администратора на главной странице LectureAI и нажми «Админ-панель».</p>
-    <a class="button primary admin-home" href="/">
+    <a class="button primary admin-home" href="/" target="_top">
       На главную
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
         <path d="M4 12h16m-7-7 7 7-7 7"/>

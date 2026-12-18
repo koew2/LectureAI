@@ -61,7 +61,7 @@ async def notify_lecture_owner(
     session: AsyncSession, settings: Settings, lecture: AudioFile
 ) -> None:
     """Notify the owner after the lecture outcome has been committed."""
-    if not settings.smtp_host or not settings.smtp_from:
+    if lecture.user_id is None or not settings.smtp_host or not settings.smtp_from:
         return
 
     file_id = lecture.id

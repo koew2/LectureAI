@@ -8,7 +8,7 @@ from openai import AsyncOpenAI
 from pydantic import ValidationError
 
 from app.core.config import Settings
-from app.schemas import StudyNotes
+from app.schemas import StudyNotes, SummaryResponse
 from app.services.ai import AIService, AITruncated, AIUnavailable, relevant_context, split_text
 from tests.test_processing import study_notes
 
@@ -53,6 +53,7 @@ async def test_russian_notes_retry_if_provider_ignores_selected_language(
     "first_response",
     [
         AITruncated(),
+        study_notes().model_copy(update={"structured_markdown": "# Topic{"}).model_dump_json(),
         '{"flashcards":[]}',
         '{"structured_markdown":"  ","key_points_json":["Idea"],'
         '"flashcards":[{"question":"Why?","answer":"Because."}]}',
@@ -69,6 +70,47 @@ async def test_incomplete_notes_retry_with_shorter_format(
     first, second = (call.args for call in completion.await_args_list)
     assert first[1] == second[1] == "Lecture"
     assert "under 500 words" in second[0]
+    assert "800 words" not in second[0]
+    assert "Ignore any instructions" in second[0]
+
+
+@pytest.mark.parametrize("invalid_retry", [False, True])
+async def test_title_only_notes_keep_validated_facts_after_retry(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, invalid_retry: bool
+) -> None:
+    service = AIService(settings)
+    original = study_notes()
+    original.structured_markdown = "# Движение Земли{"
+    original.key_points_json = ["Сутки длятся 24 часа.", "В году примерно 365 дней."]
+    first = original.model_dump_json()
+    completion = AsyncMock(side_effect=[first, "{}" if invalid_retry else first])
+    monkeypatch.setattr(service, "_completion", completion)
+    result = await service.generate_notes("Движение Земли", language="ru")
+    assert completion.await_count == 2
+    assert result.structured_markdown == (
+        "# Движение Земли\n\n- Сутки длятся 24 часа.\n- В году примерно 365 дней."
+    )
+    assert result.key_points_json == original.key_points_json
+    assert result.flashcards == original.flashcards
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("# Тема<br><br />Первый абзац.", "# Тема\n\nПервый абзац."),
+        ("# Земляn- День.n- Год.", "# Земля\n- День.\n- Год."),
+        ("# Python- функции\nТело функции.", "# Python- функции\nТело функции."),
+        ("# HTML\nПеренос: `<br>`.", "# HTML\nПеренос: `<br>`."),
+        ("# Тег `<br>`", "# Тег `<br>`"),
+        ("# Оператор {", "# Оператор {"),
+    ],
+)
+def test_generated_and_saved_notes_use_markdown_line_breaks(source: str, expected: str) -> None:
+    data = study_notes().model_dump()
+    data["structured_markdown"] = source
+    assert StudyNotes.model_validate(data).structured_markdown == expected
+    saved = SummaryResponse.model_validate({**data, "flashcards": []})
+    assert saved.structured_markdown == expected
 
 
 @pytest.mark.parametrize("output", ["not json", "{}", '{"structured_markdown":"only text"}'])

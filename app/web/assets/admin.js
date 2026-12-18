@@ -14,7 +14,7 @@ const views = {
 const notice = byId("admin-notice");
 const docs = byId("api-docs");
 const counts = byId("processing-counts");
-const parentWindow = window.opener;
+const parentWindow = window.parent === window ? null : window.parent;
 const dateFormat = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "medium" });
 const failures = {
   "Unable to decode the audio file": "Не удалось прочитать аудиофайл",
@@ -38,6 +38,7 @@ const eventNames = {
   upload_rejected: "Загрузка отклонена",
   upload_failed: "Ошибка сохранения загрузки",
   lecture_uploaded: "Лекция загружена",
+  trial_saved: "Проба сохранена в библиотеке",
   queue_failed: "Ошибка при передаче задания в очередь",
   queue_timeout: "Истекло время ожидания обработки",
   lecture_requeued: "Лекция повторно поставлена в очередь",
@@ -220,6 +221,17 @@ for (const view of Object.values(views)) {
   view.more.addEventListener("click", () => loadHistory(true));
 }
 if (parentWindow) {
+  const closePanel = () => parentWindow.postMessage({ type: "eduflow-admin-close" }, location.origin);
+  // Escape inside the frame does not reach the containing dialog.
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.defaultPrevented) closePanel();
+  });
+  for (const link of document.querySelectorAll('a[href="/"]')) {
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      closePanel();
+    });
+  }
   workspace.hidden = false;
   selectView(activeView);
 }

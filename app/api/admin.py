@@ -65,7 +65,10 @@ async def processing_history(
     counts = dict(
         (
             await session.execute(
-                select(outcome.successful, func.count()).group_by(outcome.successful)
+                select(outcome.successful, func.count())
+                .join(AudioFile, AudioFile.id == outcome.lecture_id)
+                .where(AudioFile.user_id.is_not(None))
+                .group_by(outcome.successful)
             )
         )
         .tuples()

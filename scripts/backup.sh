@@ -97,9 +97,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Dump first, then read immutable audio files: later uploads may add harmless extra
-# files, while every row in this DB snapshot already points to a fully saved file.
-# If deletion/retention is introduced later, this ordering must be revisited.
+# Saved library audio is immutable. Trial inputs are disposable and must stay out of
+# backups. An expired guest row is inaccessible even before the first cleanup pass.
 "${docker_command[@]}" exec --user postgres eduflow-production-postgres-1 sh -c \
     'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump --format=custom --no-owner --no-acl -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
     > "$work_dir/database.dump.partial"
@@ -108,6 +107,7 @@ mv -- "$work_dir/database.dump.partial" "$work_dir/database.dump"
 (cd -- "$work_dir" && sha256sum database.dump > database.dump.sha256)
 
 restic backup --host eduflow-production --tag eduflow --one-file-system \
+    --exclude "$audio_dir/.trial-input" \
     --exclude "$project_dir/.git" \
     --exclude "$project_dir/.tools" \
     --exclude "$project_dir/.venv" \

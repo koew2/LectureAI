@@ -81,10 +81,22 @@ class RegistrationCode(Base):
 
 class AudioFile(Base):
     __tablename__ = "audio_files"
-    __table_args__ = (CheckConstraint("duration >= 0", name="nonnegative_duration"),)
+    __table_args__ = (
+        CheckConstraint("duration >= 0", name="nonnegative_duration"),
+        CheckConstraint(
+            "(user_id IS NOT NULL AND trial_digest IS NULL AND trial_expires_at IS NULL)"
+            " OR (user_id IS NULL AND trial_digest IS NOT NULL AND trial_expires_at IS NOT NULL)",
+            name="lecture_owner",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    trial_digest: Mapped[str | None] = mapped_column(String(64))
+    trial_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    original_duration: Mapped[float | None] = mapped_column(Float)
     file_path: Mapped[str] = mapped_column(Text)
     filename: Mapped[str | None] = mapped_column(String(255))
     duration: Mapped[float | None] = mapped_column(Float)

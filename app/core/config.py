@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     auth_requests_per_minute: int = Field(default=10, ge=1, le=10000)
     chat_requests_per_minute: int = Field(default=20, ge=1, le=10000)
     uploads_per_hour: int = Field(default=10, ge=1, le=10000)
+    trial_uploads_per_hour: int = Field(default=5, ge=1, le=1000)
+    trial_global_per_hour: int = Field(default=40, ge=1, le=10000)
+    trial_max_active: int = Field(default=100, ge=1, le=10000)
     ai_provider: Literal["openai", "deepseek", "orcarouter", "openrouter"] = "openai"
     ai_base_url: str = ""
     ai_model: str = ""

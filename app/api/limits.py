@@ -6,6 +6,19 @@ from app.api.deps import CurrentUser, SettingsDep
 from app.services.rate_limit import get_rate_limiter
 
 
+async def limit_trial(request: Request, settings: SettingsDep) -> None:
+    """Public processing must be bounded even when account limits are disabled."""
+    limiter = get_rate_limiter(request)
+    peer = request.client.host if request.client else "unknown"
+    await limiter.check("trial", peer, settings.trial_uploads_per_hour, 3600)
+    await limiter.check("trial-global", "all", settings.trial_global_per_hour, 3600)
+
+
+async def limit_trial_export(request: Request) -> None:
+    peer = request.client.host if request.client else "unknown"
+    await get_rate_limiter(request).check("trial-export", peer, 20, 60)
+
+
 async def limit_auth(request: Request, settings: SettingsDep) -> None:
     if settings.rate_limit_enabled:
         # Uvicorn only trusts the configured proxy. Never read user-supplied XFF here.

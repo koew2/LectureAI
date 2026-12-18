@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
@@ -22,7 +22,9 @@ from app.models import (
 from app.services.ai import AIService, AITruncated, AIUnavailable
 from app.services.event_log import add_event
 from app.services.mail import notify_lecture_owner
+from app.services.storage import discard_upload
 from app.services.transcription import LANGUAGE_REVIEW_THRESHOLD, InvalidAudio, Transcriber
+from app.services.trials import decode_preview, preview_path, write_preview
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +37,7 @@ async def _current_attempt(session: AsyncSession, file_id: UUID, token: UUID) ->
         .where(
             AudioFile.id == file_id,
             AudioFile.status == LectureStatus.processing,
+            or_(AudioFile.user_id.is_not(None), AudioFile.trial_expires_at > datetime.now(UTC)),
             AudioFile.processing_token == token,
         )
         .with_for_update()
@@ -80,7 +83,11 @@ async def process_lecture(
     async with factory() as session:
         lecture = await session.scalar(
             update(AudioFile)
-            .where(AudioFile.id == file_id, AudioFile.status == LectureStatus.pending)
+            .where(
+                AudioFile.id == file_id,
+                AudioFile.status == LectureStatus.pending,
+                or_(AudioFile.user_id.is_not(None), AudioFile.trial_expires_at > now),
+            )
             .values(
                 status=LectureStatus.processing,
                 processing_token=token,
@@ -95,6 +102,29 @@ async def process_lecture(
         saved = await session.scalar(select(Transcription).where(Transcription.file_id == file_id))
         await session.commit()
         try:
+            if lecture.user_id is None and lecture.original_duration is None:
+                # Checkpoint before Whisper. A redelivery can only reuse the bounded WAV.
+                source = Path(lecture.file_path)
+                try:
+                    original, samples = await asyncio.to_thread(
+                        decode_preview, settings, file_id, source
+                    )
+                except InvalidAudio:
+                    await discard_upload(source, file_id)
+                    raise
+                current = await _current_attempt(session, file_id, token)
+                if current is None:
+                    return
+                # Only the current attempt may write the WAV, while holding the row lock.
+                preview = preview_path(settings, file_id)
+                clipped = await asyncio.to_thread(write_preview, preview, samples)
+                del samples
+                current.file_path = str(preview)
+                current.original_duration = original
+                current.duration = clipped
+                current.updated_at = datetime.now(UTC)
+                await session.commit()
+                await discard_upload(source, file_id)
             if saved is not None and lecture.requested_language is None:
                 clean_text = saved.clean_text
             else:

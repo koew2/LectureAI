@@ -4,7 +4,8 @@ import asyncio
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
-from uuid import uuid4
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
@@ -16,6 +17,7 @@ from app.db import get_session
 from app.main import app
 from app.models import AudioFile, Base, LectureStatus
 from app.recovery import recover_due, schedule_lecture
+from app.services.trials import preview_path
 from app.worker import _claim_lock, lecture_lock_id
 from tests.conftest import register_and_login
 from tests.test_processing import new_lecture
@@ -169,3 +171,49 @@ async def test_active_processing_and_retry_during_notification(
         assert await previous.scalar(text("SELECT pg_advisory_unlock(:key)"), key)
         assert await asyncio.wait_for(claim, timeout=3)
         assert await following.scalar(text("SELECT pg_advisory_unlock(:key)"), key)
+
+
+async def test_trial_can_only_be_claimed_once_across_accounts(
+    client: AsyncClient,
+    settings: Settings,
+    postgres_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def session_override() -> AsyncIterator[AsyncSession]:
+        async with postgres_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = session_override
+    monkeypatch.setattr(app.state, "rate_limiter", AsyncMock(), raising=False)
+    browser = {"X-EduFlow-Browser": "1"}
+    first = await register_and_login(client)
+    second = await register_and_login(client, "other@example.com")
+    trial = await client.post(
+        "/api/v1/trials/upload", headers=browser, files={"file": ("sample.mp3", b"sample")}
+    )
+    file_id = UUID(trial.json()["id"])
+    path = preview_path(settings, file_id)
+    path.write_bytes(b"preview")
+    async with postgres_factory() as session:
+        lecture = await session.get(AudioFile, file_id)
+        assert lecture
+        lecture.file_path = str(path)
+        lecture.status = LectureStatus.completed
+        lecture.original_duration = 710
+        lecture.duration = 300
+        await session.commit()
+
+    requests = []
+    for user in (first, second):
+        auth = {"Authorization": f"Bearer {user['access_token']}"}
+        requests.append(
+            client.build_request(
+                "POST", f"/api/v1/trials/{file_id}/claim", headers={**browser, **auth}
+            )
+        )
+    responses = await asyncio.gather(*(client.send(request) for request in requests))
+    assert sorted(response.status_code for response in responses) == [200, 404]
+    for request, response in zip(requests, responses, strict=True):
+        auth = {"Authorization": request.headers["authorization"]}
+        audio = await client.get(f"/api/v1/lectures/{file_id}/audio", headers=auth)
+        assert audio.status_code == response.status_code

@@ -21,6 +21,8 @@ SUPPORTED_LANGUAGES = frozenset(
     ).split()
 )
 LANGUAGE_REVIEW_THRESHOLD = 0.70
+PREVIEW_SECONDS = 300
+SAMPLE_RATE = 16000
 
 
 class InvalidAudio(Exception):
@@ -86,6 +88,52 @@ class FasterWhisperTranscriber:
             raise InvalidAudio("Audio duration exceeds the configured limit or is invalid")
         return duration
 
+    def decode_preview(self, path: Path) -> tuple[float, bytes]:
+        """Decode only the first five minutes. Never copy input tags or extra streams."""
+        duration = self._duration(path)
+        limit = SAMPLE_RATE * min(PREVIEW_SECONDS, self.settings.max_audio_seconds)
+        try:
+            result = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-threads",
+                    "1",
+                    "-format_whitelist",
+                    "mp3,wav,mov",
+                    "-protocol_whitelist",
+                    "file",
+                    "-i",
+                    str(path),
+                    "-map",
+                    "0:a:0",
+                    "-vn",
+                    "-sn",
+                    "-dn",
+                    "-af",
+                    f"aresample={SAMPLE_RATE},atrim=end_sample={limit}",
+                    "-ac",
+                    "1",
+                    "-f",
+                    "s16le",
+                    "-fs",
+                    str(2 * limit),
+                    "pipe:1",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                check=True,
+                timeout=60,
+            )
+        except subprocess.SubprocessError as exc:
+            raise InvalidAudio("Unable to decode the audio file") from exc
+        samples = result.stdout[: 2 * limit]
+        if not samples:
+            raise InvalidAudio("Unable to decode the audio file")
+        return duration, samples
+
     def transcribe(self, path: Path, *, language: str = "auto") -> Transcript:
         duration = self._duration(path)
         model = whisper_model(
@@ -100,8 +148,13 @@ class FasterWhisperTranscriber:
             str(path), language=selected, vad_filter=True, beam_size=5
         )
         timestamps: list[dict[str, str | float]] = [
-            {"start": float(s.start), "end": float(s.end), "text": str(s.text).strip()}
+            {
+                "start": float(s.start),
+                "end": min(float(s.end), duration),
+                "text": str(s.text).strip(),
+            }
             for s in segments
+            if 0 <= s.start < min(s.end, duration)
         ]
         raw_text = " ".join(str(s["text"]) for s in timestamps).strip()
         if not raw_text:

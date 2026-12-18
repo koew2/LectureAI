@@ -13,7 +13,7 @@
 
 	@upload {
 		method POST
-		path /api/v1/lectures/upload /api/v1/lectures/upload/
+		path /api/v1/lectures/upload /api/v1/lectures/upload/ /api/v1/trials/upload /api/v1/trials/upload/
 	}
 	handle @upload {
 		request_body {

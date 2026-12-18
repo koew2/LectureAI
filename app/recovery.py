@@ -18,6 +18,7 @@ from app.db import create_database_engine
 from app.models import AudioFile, LectureProcessingResult, LectureStatus
 from app.services.event_log import add_event
 from app.services.mail import notify_lecture_owner
+from app.services.trials import expire_trials
 from app.worker import celery_app, enqueue_lecture, lecture_lock_id
 
 logger = logging.getLogger(__name__)
@@ -192,6 +193,10 @@ async def watch_lectures(factory: async_sessionmaker[AsyncSession], settings: Se
     """Recover without a separate scheduler, keeping liveness distinct from API readiness."""
     last_reply: datetime | None = None
     while True:
+        try:
+            await expire_trials(factory, settings)
+        except Exception as exc:
+            logger.warning("Guest expiry failed (%s)", type(exc).__name__)
         try:
             checked_at = datetime.now(UTC)
             async with factory() as session:

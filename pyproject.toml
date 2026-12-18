@@ -23,6 +23,8 @@ dependencies = [
     "celery[redis]>=5.4,<6",
     "redis>=5.2,<7",
     "openai>=1.60,<3",
+    "python-docx>=1.2,<2",
+    "reportlab>=4.4.4,<5",
 ]
 
 [project.optional-dependencies]
@@ -36,6 +38,8 @@ dev = [
     "ruff>=0.9,<1",
     "mypy>=1.14,<2",
     "types-aiofiles>=24.1",
+    "types-reportlab>=4.4",
+    "pypdf>=6.8,<8",
 ]
 
 [tool.hatch.build.targets.wheel]
