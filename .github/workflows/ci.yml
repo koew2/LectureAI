@@ -36,6 +36,13 @@ jobs:
       JWT_SECRET: ci-only-placeholder-secret-with-at-least-32-bytes
     steps:
       - uses: actions/checkout@v4
+      - &install-ffmpeg
+        name: Install FFmpeg and ffprobe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version
+          ffprobe -version
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -54,6 +61,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - *install-ffmpeg
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
