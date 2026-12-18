@@ -42,7 +42,7 @@ export function setUploadMode(signedIn) {
   byId("workspace-title").textContent = signedIn ? "Мои лекции" : "Попробуй на своей записи";
   byId("start-lecture").querySelector("span").textContent = signedIn ? "Загрузить лекцию" : "Попробовать бесплатно";
   byId("audio-formats").querySelector("span").textContent = signedIn
-    ? "MP3, WAV или M4A" : "Первые 5 минут без регистрации и карты";
+    ? "MP3, WAV, M4A или OGG" : "Первые 5 минут без регистрации и карты";
   byId("submit-upload").textContent = signedIn ? "Начать обработку" : "Обработать бесплатно";
   byId("preview-range").hidden = true;
 }

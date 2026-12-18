@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.api.deps import CurrentUser, SessionDep, SettingsDep
 from app.checkout_models import Payment, Quote
 from app.schemas import UploadResponse
-from app.services.billing import account_info
+from app.services.billing import account_info, plan_allows_exams
 from app.services.checkout import (
     create_order,
     offer,
@@ -96,6 +96,8 @@ async def catalog(settings: SettingsDep) -> dict[str, Any]:
         return {"mode": "off", "plans": []}
     return {
         "mode": settings.billing_mode,
+        "referral_bonus_minutes": settings.referral_bonus_minutes,
+        "referral_count_trial": settings.referral_count_trial,
         "plans": [
             {
                 "id": name,
@@ -103,6 +105,7 @@ async def catalog(settings: SettingsDep) -> dict[str, Any]:
                 "minutes": minutes,
                 "questions": questions,
                 "priority": name == "pro",
+                "exams": plan_allows_exams(settings, name),
                 "extras": True,
             }
             for name, (price, minutes, questions) in prices(settings).items()

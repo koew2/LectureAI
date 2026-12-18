@@ -3,6 +3,8 @@ import { clearPlayer, mountPlayer } from "./player.js?v=1";
 import { createCabinet } from "./cabinet.js";
 import { createQuiz } from "./quiz.js";
 import { billingError, createBilling } from "./billing.js";
+import { referralCode } from "./connections.js";
+import { studyRoute } from "./study-tools.js";
 import { readTrials, storeTrials, showOtherTrials, setUploadMode, showFileDuration, showTrialActions } from "./trial-ui.js?v=1";
 
 const byId = (id) => document.getElementById(id);
@@ -14,7 +16,7 @@ const states = {
 const errors = {
   400: "Проверь введённые данные или выбранный файл.", 401: "Войди в аккаунт ещё раз.",
   404: "Лекция не найдена.", 409: "Запрос сейчас недоступен.",
-  413: "Файл слишком большой.", 415: "Выбери файл MP3, WAV или M4A.",
+  413: "Файл слишком большой.", 415: "Выбери файл MP3, WAV, M4A или OGG.",
   422: "Проверь данные в форме.", 429: "Слишком много запросов. Попробуй чуть позже.",
   503: "Сервис временно недоступен. Попробуй ещё раз.",
 };
@@ -71,6 +73,21 @@ if ("IntersectionObserver" in window && motionPreference.matches) {
 }
 
 let registration = false;
+let invitation = referralCode(location.search);
+byId("invitation-hint").textContent = "Ты регистрируешься по приглашению одногруппника.";
+function clearInvitation() {
+  invitation = null;
+  byId("invitation").hidden = true;
+  const url = new URL(location.href);
+  if (url.searchParams.has("ref")) {
+    url.searchParams.delete("ref");
+    history.replaceState(history.state, "", url);
+  }
+}
+byId("ignore-invitation").addEventListener("click", () => {
+  clearInvitation();
+  notice("auth-notice");
+});
 let pendingRegistration = null;
 let authBusy = false;
 let session = null;
@@ -90,7 +107,8 @@ let pollTimer;
 let preferredTab = "summary";
 let cardIndex = 0;
 const cabinet = createCabinet({
-  api: authorized, json, open: openLecture, lectureName, statusBadge, isTrial,
+  api: authorized, json, open: openLecture, lectureName, statusBadge, isTrial, renderMarkdown,
+  refreshBalance: () => billing.refresh(),
   clear: () => {
     clearResult();
     showOtherTrials(trials, null, openLecture);
@@ -216,6 +234,7 @@ function setSession(value, restoreTrial = true) {
     forgetAllTrials();
   }
   session = value;
+  if (value) clearInvitation();
   updateAdminControls(value?.is_admin);
   setUploadMode(!!value);
   billing.session(value);
@@ -266,6 +285,7 @@ function clearResult() {
 
 function authMode(create) {
   registration = create;
+  byId("invitation").hidden = !create || !invitation;
   pendingRegistration = null;
   authForm.hidden = false;
   verifyForm.hidden = true;
@@ -444,7 +464,15 @@ async function restoreSession() {
     if (revision !== sessionRevision || loggingOut) return;
     logoutPending = false;
     if (pair && authDialog.open) authDialog.close();
-    setSession(pair ? timedAccess(pair) : null);
+    const destination = location.hash;
+    const privateLink = ["lecture", "exams", "telegram"].includes(studyRoute(destination).page);
+    setSession(pair ? timedAccess(pair) : null, !privateLink);
+    if (!pair && !authDialog.open) {
+      if (privateLink) {
+        history.replaceState(null, "", location.pathname + location.search + destination);
+        showAuth();
+      } else if (invitation && !isTrial()) showAuth(true);
+    }
     notice("session-notice");
   } catch {
     if (revision === sessionRevision) {
@@ -581,6 +609,7 @@ async function submitAuth(resume) {
   try {
     if (creating) {
       const details = { email, username: displayName, password: secret, password_confirmation: confirmation.value };
+      if (invitation) details.referral_code = invitation;
       if (!resume) {
         await request("/auth/register", json(details));
         postponeResend(email);
@@ -595,6 +624,7 @@ async function submitAuth(resume) {
   } catch (error) {
     let message = error.message;
     if (error.status === 401) message = "Проверь почту и пароль.";
+    if (error.detail === "Invalid referral code") message = "Приглашение недействительно. Проверь ссылку или выбери «Без приглашения».";
     if (creating && error.status === 409) message = "Аккаунт с этой почтой уже существует. Войди в него.";
     if (creating && error.status === 503) message = "Не удалось отправить письмо. Попробуй ещё раз позже.";
     if (creating && error.status === 429) {
@@ -917,8 +947,8 @@ byId("upload-form").addEventListener("submit", async (event) => {
   const current = session;
   const revision = guestRevision;
   const file = fileInput.files[0];
-  if (!file || !/\.(mp3|wav|m4a)$/i.test(file.name) || !file.size) {
-    notice("upload-notice", "Выбери непустой файл MP3, WAV или M4A.", true);
+  if (!file || !/\.(mp3|wav|m4a|ogg)$/i.test(file.name) || !file.size) {
+    notice("upload-notice", "Выбери непустой файл MP3, WAV, M4A или OGG.", true);
     return;
   }
   if (uploadOptions && file.size > uploadOptions.max_upload_bytes) {

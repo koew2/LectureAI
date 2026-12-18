@@ -1,6 +1,8 @@
 import { durationLabel, libraryQuery, node, pages, studyRoute } from "./study-tools.js";
 import { drawProgress } from "./progress.js";
 import { subjectManager } from "./subjects.js";
+import { showExams } from "./exams.js";
+import { showConnections } from "./connections.js";
 
 const el = (id) => document.getElementById(id);
 const titles = {
@@ -11,8 +13,10 @@ const materialTabs = { cards: "cards", tests: "quiz" };
 const pageSize = 30;
 const baseTitle = document.title;
 
-export function createCabinet({ api, json, open, clear, lectureName, statusBadge, isTrial }) {
+export function createCabinet({ api, json, open, clear, lectureName, statusBadge, isTrial, renderMarkdown, refreshBalance }) {
   const subjects = subjectManager(api, json, refresh);
+  const extra = el("study-extra");
+  let stopExtra;
   const links = el("study-links");
   const toggle = el("study-toggle");
   const search = el("lecture-search");
@@ -33,6 +37,10 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
   let initialSubject = "";
 
   function cancel() {
+    stopExtra?.();
+    stopExtra = null;
+    extra.hidden = true;
+    extra.replaceChildren();
     revision++;
     clearTimeout(pollTimer);
     clearTimeout(searchTimer);
@@ -126,6 +134,12 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     }
     window.scrollTo({ top: 0, behavior: "instant" });
     if (!detail) el("study-title").focus({ preventScroll: true });
+    if (["exams", "referrals", "telegram"].includes(page)) {
+      extra.hidden = false;
+      const mount = page === "exams" ? showExams : showConnections;
+      stopExtra = mount(extra, { api, json, route, lectureName, renderMarkdown, refreshBalance });
+      return;
+    }
     void refresh();
   }
 
@@ -252,7 +266,7 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
   }
 
   async function refresh(append = false) {
-    if (!user) return;
+    if (!user || stopExtra) return;
     clearTimeout(pollTimer);
     const version = ++revision;
     const { page } = route;

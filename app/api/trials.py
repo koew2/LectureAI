@@ -21,6 +21,7 @@ from app.api.limits import limit_trial, limit_trial_export
 from app.models import AudioFile, LectureStatus, Summary
 from app.recovery import is_stalled
 from app.schemas import LectureRetryRequest, SummaryResponse, TrialResponse, UploadResponse
+from app.services.billing import reward_for_lecture
 from app.services.event_log import add_event
 from app.services.quotes import account_paths
 from app.services.storage import check_account_upload_quota
@@ -188,6 +189,7 @@ async def save_trial(
     trial.user_id = user.id
     trial.trial_digest = None
     trial.trial_expires_at = None
+    await reward_for_lecture(session, settings, trial)
     add_event(session, "trial_saved", user_id=user.id, lecture_id=file_id)
     await session.commit()
     response.delete_cookie(

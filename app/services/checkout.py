@@ -17,7 +17,13 @@ from app.checkout_models import Payment, Quote
 from app.core.config import Settings
 from app.models import AudioFile, LectureProcessingResult, LectureStatus, User
 from app.schemas import UploadResponse
-from app.services.billing import activate_plan, active_plan, reserve_minutes, settle_minutes
+from app.services.billing import (
+    activate_plan,
+    active_plan,
+    reserve_minutes,
+    reward_for_lecture,
+    settle_minutes,
+)
 from app.services.event_log import add_event
 from app.services.mail import notify_lecture_owner
 from app.services.storage import ALLOWED_EXTENSIONS, discard_upload
@@ -61,9 +67,11 @@ async def finish_lecture(
             lecture.awaiting_capture = True
             lecture.status = LectureStatus.processing
         return
+    if success:
+        if quote is not None:
+            quote.state = "done"
+        await reward_for_lecture(session, settings, lecture)
     await settle_minutes(session, settings, lecture.user_id, lecture.id, success=success)
-    if success and quote is not None:
-        quote.state = "done"
 
 
 async def reconcile_payments(factory: async_sessionmaker[AsyncSession], settings: Settings) -> None:
@@ -475,6 +483,7 @@ async def refresh_payment(
                 raise HTTPException(409, "Неожиданное подтверждение списания")
             quote.state = "done"
             _close_lecture(session, lecture, paid=True)
+            await reward_for_lecture(session, settings, lecture)
             notify = True
         else:
             await activate_plan(

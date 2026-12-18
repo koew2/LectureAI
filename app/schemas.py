@@ -28,6 +28,7 @@ class ORMModel(BaseModel):
 
 class RegisterRequest(BaseModel):
     email: EmailStr
+    referral_code: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{32}$")
     username: Annotated[
         str,
         StringConstraints(

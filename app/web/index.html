@@ -16,7 +16,8 @@
   <link rel="stylesheet" href="/assets/cabinet.css?v=1">
   <link rel="stylesheet" href="/assets/quiz.css?v=1">
   <link rel="stylesheet" href="/assets/billing.css?v=1">
-  <script type="module" src="/assets/app.js?v=12"></script>
+  <link rel="stylesheet" href="/assets/study-extra.css?v=1">
+  <script type="module" src="/assets/app.js?v=13"></script>
   <script type="module" src="/assets/demo.js?v=2"></script>
 </head>
 <body id="top">
@@ -139,7 +140,7 @@
         </details>
         <details>
           <summary>Какие записи подойдут?</summary>
-          <p>Загружай аудио в формате MP3, WAV или M4A. <span id="format-limits"></span>Чем лучше слышно голос лектора, тем точнее будет текст.</p>
+          <p>Загружай аудио в формате MP3, WAV, M4A или OGG. <span id="format-limits"></span>Чем лучше слышно голос лектора, тем точнее будет текст.</p>
         </details>
         <details>
           <summary>Что делать, если язык определился неверно?</summary>
@@ -166,8 +167,11 @@
           <a href="#study/notes"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#notes"/></svg>Конспекты</a>
           <a href="#study/cards"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#cards"/></svg>Карточки</a>
           <a href="#study/tests"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#test"/></svg>Тесты</a>
+          <a href="#study/exams"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#exam"/></svg>Экзамены</a>
           <a href="#study/stats"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#stats"/></svg>Статистика</a>
           <a id="billing-link" href="#study/billing" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20M6 15h4"/></svg>Тариф и баланс</a>
+          <a href="#study/referrals" id="referral-link" hidden><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#gift"/></svg>Приглашения</a>
+          <a href="#study/telegram"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#send"/></svg>Telegram</a>
           <button type="button" id="study-admin" hidden>Админ-панель</button>
           <a id="study-docs" href="/docs" hidden>Документация API</a>
           <button type="button" id="study-logout"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#exit"/></svg>Выйти</button>
@@ -185,6 +189,7 @@
           <div class="action-row" id="other-trials"></div>
         </div>
         <div id="study-error" role="alert" hidden><span></span> <button type="button" class="text-link" id="study-reload">Повторить</button></div>
+        <div id="study-extra" hidden></div>
         <div id="billing-page" hidden>
           <div class="billing-row">
             <p class="billing-hint"></p>
@@ -192,6 +197,7 @@
           </div>
           <p class="notice error" id="billing-status" role="status"></p>
           <section id="billing-balance" aria-label="Остаток по тарифу"></section>
+          <a class="text-link" id="billing-invite" href="#study/referrals" hidden>Пригласить одногруппника</a>
           <section id="billing-waiting" hidden>
             <h2>Ждут подтверждения</h2>
             <ul id="billing-pending"></ul>
@@ -221,8 +227,8 @@
               <a class="text-link" id="billing-resume" href="#study/billing" hidden>Вернуться к неподтверждённым операциям</a>
               <div class="upload-area" id="drop-zone">
                 <label for="audio-file"><span>Выбрать аудиофайл</span><span>Выбрать другой файл</span></label>
-                <input id="audio-file" type="file" name="file" accept=".mp3,.wav,.m4a" required aria-describedby="audio-hint upload-limits">
-                <small id="audio-hint">MP3, WAV или M4A. Можно перетащить файл сюда.</small>
+                <input id="audio-file" type="file" name="file" accept=".mp3,.wav,.m4a,.ogg,audio/ogg" required aria-describedby="audio-hint upload-limits">
+                <small id="audio-hint">MP3, WAV, M4A или OGG. Можно перетащить файл сюда.</small>
                 <small id="upload-limits"></small>
               </div>
               <div id="preview-range" hidden>
@@ -415,6 +421,10 @@
       <button type="button" class="close" id="close-auth" aria-label="Закрыть">×</button>
       <h2 id="auth-title">Войти</h2>
       <form id="auth-form" method="post">
+        <div id="invitation" hidden>
+          <span id="invitation-hint"></span>
+          <button type="button" class="text-link" id="ignore-invitation">Без приглашения</button>
+        </div>
         <p id="auth-hint">Войди, чтобы сохранить материалы в библиотеке и обрабатывать записи целиком.</p>
         <div id="username-field" hidden>
           <label for="username">Имя пользователя</label>

@@ -11,7 +11,12 @@ from typing import Any, Protocol
 
 from app.core.config import Settings
 
-AUDIO_FORMATS = {".mp3": {"mp3"}, ".wav": {"wav"}, ".m4a": {"mov", "mp4", "m4a"}}
+AUDIO_FORMATS = {
+    ".mp3": {"mp3"},
+    ".wav": {"wav"},
+    ".m4a": {"mov", "mp4", "m4a"},
+    ".ogg": {"ogg"},
+}
 # Keep the API independent of the worker-only Faster-Whisper runtime.
 SUPPORTED_LANGUAGES = frozenset(
     (
@@ -63,7 +68,7 @@ class FasterWhisperTranscriber:
                     "-v",
                     "error",
                     "-format_whitelist",
-                    "mp3,wav,mov",
+                    "ogg" if path.suffix == ".ogg" else "mp3,wav,mov",
                     "-protocol_whitelist",
                     "file",
                     "-show_entries",
@@ -112,7 +117,7 @@ class FasterWhisperTranscriber:
                     "-filter_threads",
                     "1",
                     "-format_whitelist",
-                    "mp3,wav,mov",
+                    "ogg" if path.suffix == ".ogg" else "mp3,wav,mov",
                     "-protocol_whitelist",
                     "file",
                     "-i",
@@ -166,7 +171,7 @@ class FasterWhisperTranscriber:
                     "-threads",
                     "1",
                     "-format_whitelist",
-                    "mp3,wav,mov",
+                    "ogg" if path.suffix == ".ogg" else "mp3,wav,mov",
                     "-protocol_whitelist",
                     "file",
                     "-i",

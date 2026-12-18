@@ -1,7 +1,7 @@
 import { attemptId, button, node } from "./study-tools.js";
 
-export function createQuiz(api, json, showTab, refreshLecture, progressSaved) {
-  const panel = document.getElementById("view-quiz");
+export function createQuiz(api, json, showTab, refreshLecture, progressSaved, exam = null) {
+  const panel = exam?.panel || document.getElementById("view-quiz");
   let current;
 
   function clear() {
@@ -13,7 +13,7 @@ export function createQuiz(api, json, showTab, refreshLecture, progressSaved) {
     if (current?.id === lecture.id && current.version === lecture.updated_at) return;
     const state = { id: lecture.id, version: lecture.updated_at };
     current = state;
-    const path = "/lectures/" + lecture.id + "/quiz";
+    const path = exam ? "/exams/" + lecture.id : "/lectures/" + lecture.id + "/quiz";
     const content = node("div");
     const notice = node("p", "", "notice");
     notice.setAttribute("role", "status");
@@ -46,11 +46,11 @@ export function createQuiz(api, json, showTab, refreshLecture, progressSaved) {
         if (state !== current) return;
         notice.classList.add("error");
         if ([404, 409].includes(error.status)) {
-          content.replaceChildren(button("Обновить лекцию", () => {
+          content.replaceChildren(button(exam ? "Обновить подборку" : "Обновить лекцию", () => {
             clear();
             refreshLecture();
           }));
-          notice.textContent = "Материалы изменились. Обнови лекцию, чтобы открыть актуальный тест.";
+          notice.textContent = "Материалы изменились. Обнови страницу, чтобы открыть актуальный тест.";
         } else {
           notice.textContent = error.status === 429 ? error.message : failure;
         }
@@ -106,9 +106,10 @@ export function createQuiz(api, json, showTab, refreshLecture, progressSaved) {
       head.append(node("strong", "Вопрос " + (index + 1) + " из " + total), count);
       const group = node("div", undefined, "quiz-options");
       group.setAttribute("role", "radiogroup");
-      group.setAttribute("aria-labelledby", "quiz-prompt");
+      const promptId = exam ? "exam-quiz-prompt" : "quiz-prompt";
+      group.setAttribute("aria-labelledby", promptId);
       const prompt = node("h3", question.question);
-      prompt.id = "quiz-prompt";
+      prompt.id = promptId;
       const prev = button("Назад", () => { state.index--; ask(); });
       prev.disabled = !index;
       const next = button(last ? "Проверить ответы" : "Дальше", () => {
@@ -124,7 +125,7 @@ export function createQuiz(api, json, showTab, refreshLecture, progressSaved) {
         const label = node("label");
         const radio = node("input");
         radio.type = "radio";
-        radio.name = "quiz-choice";
+        radio.name = exam ? "exam-quiz-choice" : "quiz-choice";
         radio.checked = answers[index] === option;
         radio.addEventListener("change", () => { answers[index] = option; sync(); });
         label.append(radio, node("span", text));
@@ -139,14 +140,21 @@ export function createQuiz(api, json, showTab, refreshLecture, progressSaved) {
 
     function submit() {
       // Retry the same immutable submission if the response was lost after commit.
-      const payload = { quiz_id: state.quiz.id, answers: state.answers, attempt_id: state.attemptId };
+      const payload = { answers: state.answers, attempt_id: state.attemptId };
+      if (!exam) payload.quiz_id = state.quiz.id;
       content.replaceChildren(button("Повторить проверку", submit, "button primary small quiz-retry"));
       return run(async () => {
-        const result = await api(path + "/attempts", json(payload));
+        const response = await api(path + "/attempts", json(payload));
+        const result = exam ? response.materials.quiz.latest : response;
         progressSaved();
         return () => {
-          state.quiz.attempts.unshift(result);
-          state.quiz.latest = result;
+          if (exam) {
+            state.quiz = response.materials.quiz;
+            exam.saved(response);
+          } else {
+            state.quiz.attempts.unshift(result);
+            state.quiz.latest = result;
+          }
           review(result);
           focusContent();
         };
@@ -167,7 +175,9 @@ export function createQuiz(api, json, showTab, refreshLecture, progressSaved) {
         button("Открыть конспект", () => showTab("summary")),
         button("Повторить карточки", () => showTab("cards")));
       content.replaceChildren(score, actions);
-      if (attempts.length > 1) {
+      if (exam) {
+        content.append(node("p", "Попыток — " + attempts + ". Результаты учтены в плане и статистике лекций."));
+      } else if (attempts.length > 1) {
         const history = node("label", "История попыток");
         const select = node("select");
         for (const [i, attempt] of attempts.entries()) {
@@ -202,7 +212,11 @@ export function createQuiz(api, json, showTab, refreshLecture, progressSaved) {
         content.append(row);
       });
     }
-    void load();
+    if (exam) {
+      state.quiz = lecture.materials.quiz;
+      if (state.quiz.latest) review(state.quiz.latest);
+      else start();
+    } else void load();
   }
   return { clear, show, refreshHistory: () => current?.refreshHistory?.() };
 }

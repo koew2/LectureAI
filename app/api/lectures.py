@@ -123,7 +123,7 @@ async def list_lectures(
 async def upload_lecture(
     request: Request, user: CurrentUser, session: SessionDep, settings: SettingsDep
 ) -> UploadResponse | Offer:
-    """Accept mp3/wav/m4a for background validation, transcription and study generation."""
+    """Accept mp3/wav/m4a/ogg for background validation, transcription and study generation."""
     if settings.billing_mode != "off":
         async with open_audio_upload(request, settings) as (file, size, language, subject_id):
             selected = _validate_language(language or settings.whisper_language or "auto")

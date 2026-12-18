@@ -45,8 +45,9 @@ export function operation(item) {
   const heading = {
     reserve: "В резерве на обработку", charge: "Списано из резерва", release: "Возврат минут",
     activate: "Тариф " + titles[item.plan], renew: "Продление " + titles[item.plan],
+    referral: "Бонус за приглашение",
   };
-  const sign = { charge: "−", release: "+", activate: "+", renew: "+" };
+  const sign = { charge: "−", release: "+", activate: "+", renew: "+", referral: "+" };
   return [heading[item.kind], (sign[item.kind] || "") + minutes(item.minutes)];
 }
 
@@ -98,6 +99,10 @@ function renderBalance(account) {
     meter("Осталось вопросов на сегодня", account.questions_available, account.questions_limit,
       "Лимит обновится " + when(account.questions_reset_at)),
   );
+  if (account.bonus_available || account.bonus_reserved || account.bonus_used) {
+    panel.append(node("p", "Из остатка " + minutes(account.bonus_available) +
+      " бонусных. Сначала расходуются минуты тарифа. Бонусы не сгорают."));
+  }
 }
 
 function renderHistory({ history, payments }) {
@@ -107,6 +112,9 @@ function renderHistory({ history, payments }) {
   for (const item of items) {
     const [label, value] = operation(item);
     const row = entry(label, when(item.created_at), node("b", value));
+    if (item.kind !== "referral" && item.bonus_minutes) {
+      row.firstChild.append(node("small", "В том числе бонусных — " + minutes(item.bonus_minutes)));
+    }
     if (item.lecture_id) row.firstChild.append(link(item.filename || "К лекции", "#study/lecture/" + item.lecture_id + "/summary"));
     list.append(row);
   }
@@ -164,6 +172,7 @@ export function createBilling({ request, api, json, showAuth, openLecture }) {
       const labels = [];
       if (!allExtras && extras) labels.push("PDF, Word и тесты");
       if (priority) labels.push("Приоритет в очереди");
+      if (plan.exams) labels.push("Подготовка к экзамену");
       features.append(node("strong", durationLabel(plan.minutes * 60) + " аудио"),
         node("small", "Вопросов в день — " + questions));
       for (const feature of labels) features.append(node("small", feature));
@@ -425,6 +434,14 @@ export function createBilling({ request, api, json, showAuth, openLecture }) {
   async function load() {
     try {
       catalog = await request("/billing/plans");
+      el("referral-link").hidden = el("billing-invite").hidden = !catalog.referral_bonus_minutes;
+      if (catalog.referral_bonus_minutes) {
+        el("billing-invite").textContent = "Пригласить одногруппника · +" +
+          minutes(catalog.referral_bonus_minutes) + " каждому";
+        const trial = catalog.referral_count_trial ? " Сохранённая проба тоже считается." : " Проба не учитывается.";
+        el("invitation-hint").textContent = "По приглашению вы оба получите по " +
+          minutes(catalog.referral_bonus_minutes) + " после подтверждения почты и первой успешно обработанной лекции." + trial;
+      }
       if (catalog.mode === "off") {
         if (user && location.hash === billingHash) location.replace("#study/home");
         return;

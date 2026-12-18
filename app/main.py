@@ -22,12 +22,15 @@ from app.api import (
     auth,
     billing,
     docs,
+    exams,
     exports,
     lectures,
     options,
     progress,
     quizzes,
+    referrals,
     subjects,
+    telegram,
     trials,
 )
 from app.core.config import get_settings
@@ -110,7 +113,10 @@ app.include_router(auth.router, prefix="/api/v1")
 app.include_router(billing.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(lectures.router, prefix="/api/v1")
+app.include_router(exams.router, prefix="/api/v1")
 app.include_router(subjects.router, prefix="/api/v1")
+app.include_router(telegram.router, prefix="/api/v1")
+app.include_router(referrals.router, prefix="/api/v1")
 app.include_router(progress.router, prefix="/api/v1")
 app.include_router(quizzes.router, prefix="/api/v1")
 app.include_router(audio.router, prefix="/api/v1")

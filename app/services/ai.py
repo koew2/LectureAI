@@ -8,7 +8,7 @@ from collections import Counter
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient, OpenAIError
 from openai.types.chat import ChatCompletionMessageParam
 from openai.types.chat.completion_create_params import ResponseFormat
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from app.core.config import Settings
 from app.schemas import StudyNotes
@@ -133,7 +133,7 @@ class AIService:
         content: str,
         *,
         json_mode: bool,
-        schema: type[StudyNotes] | type[QuizContent] = StudyNotes,
+        schema: type[BaseModel] = StudyNotes,
     ) -> str:
         messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": instruction},
@@ -145,7 +145,9 @@ class AIService:
             response_format = {
                 "type": "json_schema",
                 "json_schema": {
-                    "name": "lecture_quiz" if schema is QuizContent else "lecture_study_notes",
+                    "name": {QuizContent: "lecture_quiz", StudyNotes: "lecture_study_notes"}.get(
+                        schema, "lecture_exam"
+                    ),
                     "schema": schema.model_json_schema(),
                     "strict": True,
                 },

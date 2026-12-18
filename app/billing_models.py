@@ -3,7 +3,17 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, String, Uuid, false
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    UniqueConstraint,
+    Uuid,
+    false,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models import Base
@@ -40,10 +50,15 @@ class SandboxEntry(Base):
     __table_args__ = (
         CheckConstraint("minutes > 0", name="positive_minutes"),
         CheckConstraint(
-            "(kind IN ('activate', 'renew') AND payment_id IS NOT NULL)"
-            " OR (kind IN ('reserve', 'release', 'charge') AND payment_id IS NULL)",
+            "(kind IN ('activate', 'renew') AND payment_id IS NOT NULL"
+            " AND referral_id IS NULL AND bonus_minutes = 0)"
+            " OR (kind IN ('reserve', 'release', 'charge') AND payment_id IS NULL"
+            " AND referral_id IS NULL AND bonus_minutes BETWEEN 0 AND minutes)"
+            " OR (kind = 'referral' AND payment_id IS NULL AND referral_id IS NOT NULL"
+            " AND lecture_id IS NULL AND bonus_minutes = minutes)",
             name="kind",
         ),
+        UniqueConstraint("user_id", "referral_id", name="uq_sandbox_entries_referral_credit"),
         Index("ix_sandbox_entries_history", "user_id", "id"),
         Index("ix_sandbox_entries_period", "user_id", "period_start"),
         Index("ix_sandbox_entries_lecture", "lecture_id", "id"),
@@ -56,6 +71,9 @@ class SandboxEntry(Base):
     period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     minutes: Mapped[int]
+    bonus_minutes: Mapped[int] = mapped_column(server_default="0")
+    # Keep a deduplication key even when the other party closes their account.
+    referral_id: Mapped[UUID | None] = mapped_column(Uuid)
     lecture_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("audio_files.id", ondelete="SET NULL")
     )

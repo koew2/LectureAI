@@ -195,9 +195,15 @@ def _upgrade_billing(connection: Connection) -> None:
     scripts = ScriptDirectory(str(Path(__file__).resolve().parents[1] / "alembic"))
     revision = scripts.get_revision("0011_billing")
     assert revision and revision.down_revision == "0010_progress"
+    registration = scripts.get_revision("0003_registration_codes")
+    referrals = scripts.get_revision("0014_referrals")
+    assert registration and referrals
     context = MigrationContext.configure(connection, opts={"target_metadata": Base.metadata})
     with Operations.context(context):
+        registration.module.upgrade()
         revision.module.upgrade()
+        # Exercise the original grandfather snapshot with today's ledger schema.
+        referrals.module.upgrade()
 
 
 @pytest.mark.parametrize("postgres", [False, pytest.param(True, marks=pytest.mark.postgres)])

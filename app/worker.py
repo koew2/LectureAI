@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.db import create_database_engine
 from app.models import AudioFile, LectureStatus
 from app.services.ai import AIService
+from app.services.exam_jobs import process_exam
 from app.services.processing import process_lecture
 from app.services.transcription import FasterWhisperTranscriber
 
@@ -122,3 +123,35 @@ def process_lecture_task(file_id: str) -> None:
         asyncio.run(run_lecture(UUID(file_id)))
     except Exception as exc:
         raise LectureTaskFailed(f"Lecture processing failed ({type(exc).__name__})") from None
+
+
+def enqueue_exam(exam_id: UUID) -> None:
+    celery_app.conf.broker_url = get_settings().redis_url
+    celery_app.send_task(
+        "eduflow.process_exam", args=[str(exam_id)], task_id=str(exam_id), priority=PRO_PRIORITY
+    )
+
+
+async def run_exam(exam_id: UUID) -> None:
+    settings = get_settings()
+    engine = create_database_engine(settings, poolclass=NullPool)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        # NullPool closes the connection and releases the session lock on every exit.
+        async with engine.connect() as connection:
+            acquired = await connection.scalar(
+                text("SELECT pg_try_advisory_lock(:key)"), {"key": lecture_lock_id(exam_id)}
+            )
+            await connection.commit()
+            if acquired:
+                await process_exam(exam_id, factory, settings)
+    finally:
+        await engine.dispose()
+
+
+@celery_app.task(name="eduflow.process_exam")  # type: ignore[untyped-decorator]
+def process_exam_task(exam_id: str) -> None:
+    try:
+        asyncio.run(run_exam(UUID(exam_id)))
+    except Exception as exc:
+        raise LectureTaskFailed(f"Exam processing failed ({type(exc).__name__})") from None

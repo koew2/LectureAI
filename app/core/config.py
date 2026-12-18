@@ -54,6 +54,13 @@ class Settings(BaseSettings):
     billing_pro_price: int = Field(default=399, ge=1, le=100000)
     billing_single_price: int = Field(default=49, ge=1, le=100000)
     billing_single_max_minutes: int = Field(default=90, ge=1, le=1440)
+    exam_min_plan: Literal["pro", "student", "free"] = "pro"
+    referral_bonus_minutes: int = Field(default=60, ge=1, le=100000)
+    referral_count_trial: bool = True
+    telegram_bot_username: str = Field(default="", pattern=r"^([a-zA-Z0-9_]{5,32})?$")
+    telegram_public_url: str = ""
+    telegram_test_chat_id: int | None = Field(default=None, gt=0)
+    bot_token: SecretStr = SecretStr("")
     yookassa_shop_id: str = ""
     yookassa_secret_key: SecretStr = SecretStr("")
     yookassa_return_url: str = ""
@@ -102,6 +109,27 @@ class Settings(BaseSettings):
             ):
                 raise ValueError("Configure a test shop, its test key and a return URL")
         return self
+
+    @field_validator("telegram_public_url")
+    @classmethod
+    def validate_telegram_public_url(cls, value: str) -> str:
+        """Only generate private links from a configured site origin, never a request header."""
+        if not value:
+            return ""
+        url = urlsplit(value)
+        local = url.hostname in ("localhost", "127.0.0.1", "::1")
+        if (
+            not url.hostname
+            or not (url.scheme == "https" or (local and url.scheme == "http"))
+            or url.username is not None
+            or url.password is not None
+            or url.port == 0
+            or url.path not in ("", "/")
+            or any(c in value for c in "%?#\\")
+            or any(c.isspace() or ord(c) < 32 for c in value)
+        ):
+            raise ValueError("TELEGRAM_PUBLIC_URL must be an HTTPS origin or local HTTP origin")
+        return value.rstrip("/")
 
     @field_validator("ai_base_url")
     @classmethod

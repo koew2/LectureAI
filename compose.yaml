@@ -3,6 +3,7 @@ x-app-environment: &app-environment
   REDIS_URL: redis://redis:6379/0
   JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
   UPLOAD_DIR: /srv/eduflow/uploads
+  BOT_TOKEN: ""
 
 x-mail-environment: &mail-environment
   <<: *app-environment
@@ -79,6 +80,23 @@ services:
     volumes:
       - audio_data:/srv/eduflow/uploads
       - whisper_cache:/home/eduflow/.cache
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+  telegram:
+    profiles: ["telegram"]
+    build:
+      context: .
+      target: api
+    env_file: .env
+    environment:
+      <<: *app-environment
+      BOT_TOKEN: ${BOT_TOKEN:-}
+    command: ["python", "-m", "app.telegram_bot"]
+    volumes:
+      - audio_data:/srv/eduflow/uploads
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -22,7 +22,12 @@ from app.core.config import Settings
 from app.models import AudioFile
 
 router = APIRouter(prefix="/lectures", tags=["Lectures"])
-MEDIA_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4"}
+MEDIA_TYPES = {
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".ogg": "audio/ogg",
+}
 
 
 def _recording(settings: Settings, file_id: UUID, file_path: str | Path) -> FileResponse:

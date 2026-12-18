@@ -19,7 +19,7 @@ from starlette.requests import ClientDisconnect
 
 from app.core.config import Settings
 
-ALLOWED_EXTENSIONS = {".mp3", ".wav", ".m4a"}
+ALLOWED_EXTENSIONS = {".mp3", ".wav", ".m4a", ".ogg"}
 CHUNK_BYTES = 1024 * 1024
 MAX_MULTIPART_HEADERS = 32 * 1024
 logger = logging.getLogger(__name__)
@@ -196,7 +196,7 @@ async def save_upload(upload: UploadFile, file_id: UUID, settings: Settings) -> 
     try:
         extension = Path(upload.filename or "").suffix.lower()
         if extension not in ALLOWED_EXTENSIONS:
-            raise HTTPException(status_code=415, detail="Allowed formats: mp3, wav, m4a")
+            raise HTTPException(status_code=415, detail="Allowed formats: mp3, wav, m4a, ogg")
         directory = settings.upload_dir.resolve()
         await run_in_threadpool(directory.mkdir, parents=True, exist_ok=True)
         if not await run_in_threadpool(

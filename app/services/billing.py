@@ -17,7 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.billing_models import SandboxAccount, SandboxEntry, SandboxQuestion
 from app.core.config import Settings
-from app.models import AudioFile, User
+from app.models import AudioFile, LectureStatus, User
+from app.referral_models import Referral
 
 
 def _now() -> datetime:
@@ -89,6 +90,11 @@ async def active_plan(session: AsyncSession, settings: Settings, user_id: UUID) 
     return period.plan, period.unlimited
 
 
+def plan_allows_exams(settings: Settings, plan: str) -> bool:
+    tiers = ("free", "student", "pro")
+    return plan in tiers and tiers.index(plan) >= tiers.index(settings.exam_min_plan)
+
+
 async def activate_plan(
     session: AsyncSession,
     settings: Settings,
@@ -149,20 +155,101 @@ async def activate_plan(
     )
 
 
-async def _usage(session: AsyncSession, user_id: UUID, period: _Period) -> tuple[int, int]:
-    """Compute holds and final charges from the same immutable log seen by the user."""
-    rows = await session.execute(
-        select(SandboxEntry.kind, func.sum(SandboxEntry.minutes))
-        .where(
-            SandboxEntry.user_id == user_id,
-            SandboxEntry.plan == period.plan,
-            SandboxEntry.period_start == period.start,
+async def reward_for_lecture(session: AsyncSession, settings: Settings, lecture: AudioFile) -> None:
+    """Credit both participants in the transaction publishing the first eligible lecture."""
+    if (
+        settings.billing_mode == "off"
+        or lecture.user_id is None
+        or lecture.status != LectureStatus.completed
+        or lecture.awaiting_capture
+    ):
+        return
+    candidate = select(Referral).where(
+        Referral.invitee_id == lecture.user_id, Referral.rewarded_at.is_(None)
+    )
+    # original_duration survives the claim and every language/processing retry.
+    if lecture.original_duration is not None:
+        candidate = candidate.where(Referral.count_trial.is_(True))
+    referral = await session.scalar(candidate)
+    if referral is None:
+        return
+
+    # Match the order of bulk hold releases in recovery. This must run before
+    # settling the invitee's own reservation so neither lock is held out of order.
+    for participant in sorted((referral.invitee_id, referral.referrer_id)):
+        await _lock(session, participant)
+    now = _now()
+    won = await session.scalar(
+        update(Referral)
+        .where(Referral.id == referral.id, Referral.rewarded_at.is_(None))
+        .values(rewarded_at=now)
+        .returning(Referral.id)
+    )
+    if won is None:
+        return
+    for user_id in (referral.invitee_id, referral.referrer_id):
+        period = _period(settings, await _account(session, user_id), now)
+        session.add(
+            SandboxEntry(
+                user_id=user_id,
+                kind="referral",
+                plan=period.plan,
+                period_start=period.start,
+                created_at=now,
+                minutes=referral.bonus_minutes,
+                bonus_minutes=referral.bonus_minutes,
+                referral_id=referral.id,
+            )
         )
+
+
+@dataclass(frozen=True)
+class _Usage:
+    plan_available: int
+    held: int = 0
+    used: int = 0
+    bonus_available: int = 0
+    bonus_reserved: int = 0
+    bonus_used: int = 0
+
+    @property
+    def available(self) -> int:
+        return self.plan_available + self.bonus_available
+
+
+async def _usage(session: AsyncSession, user_id: UUID, period: _Period) -> _Usage:
+    """Plan minutes expire. Bonus portions of the same ledger entries carry over."""
+    current = (SandboxEntry.plan == period.plan) & (SandboxEntry.period_start == period.start)
+    rows = await session.execute(
+        select(
+            SandboxEntry.kind,
+            func.sum(SandboxEntry.minutes).filter(current),
+            func.sum(SandboxEntry.bonus_minutes).filter(current),
+            func.sum(SandboxEntry.bonus_minutes),
+        )
+        .where(SandboxEntry.user_id == user_id, current | (SandboxEntry.bonus_minutes > 0))
         .group_by(SandboxEntry.kind)
     )
-    totals = dict(rows.tuples().all())
-    charged = totals.get("charge", 0)
-    return totals.get("reserve", 0) - totals.get("release", 0) - charged, charged
+    active: dict[str, int] = {}
+    plan: dict[str, int] = {}
+    bonus: dict[str, int] = {}
+    for kind, total, part, lifetime in rows:
+        active[kind] = total or 0
+        plan[kind] = active[kind] - (part or 0)
+        bonus[kind] = lifetime
+
+    def committed(amounts: dict[str, int]) -> int:
+        # A charge settles the reservation without consuming it a second time.
+        return amounts.get("reserve", 0) - amounts.get("release", 0)
+
+    return _Usage(
+        plan_available=max(0, period.minutes - committed(plan)),
+        held=committed(active) - active.get("charge", 0),
+        used=active.get("charge", 0),
+        bonus_available=bonus.get("referral", 0) - committed(bonus),
+        bonus_reserved=committed(bonus) - bonus.get("charge", 0),
+        bonus_used=bonus.get("charge", 0),
+    )
 
 
 async def _latest(session: AsyncSession, user_id: UUID, lecture_id: UUID) -> SandboxEntry | None:
@@ -194,8 +281,8 @@ async def reserve_minutes(
     period = _period(settings, await _account(session, user_id), now)
     if period.unlimited:
         return
-    held, used = await _usage(session, user_id, period)
-    if held + used + minutes > period.minutes:
+    usage = await _usage(session, user_id, period)
+    if minutes > usage.available:
         raise HTTPException(402, "Not enough minutes")
     session.add(
         SandboxEntry(
@@ -205,6 +292,7 @@ async def reserve_minutes(
             period_start=period.start,
             created_at=now,
             minutes=minutes,
+            bonus_minutes=max(0, minutes - usage.plan_available),
             lecture_id=lecture_id,
         )
     )
@@ -233,6 +321,7 @@ async def settle_minutes(
             period_start=hold.period_start,
             created_at=_now(),
             minutes=hold.minutes,
+            bonus_minutes=hold.bonus_minutes,
             lecture_id=lecture_id,
         )
     )
@@ -299,7 +388,7 @@ async def account_info(
         await _lock(session, user_id)
     now = _now()
     period = _period(settings, await _account(session, user_id) if enabled else None, now)
-    held, used = await _usage(session, user_id, period) if enabled else (0, 0)
+    usage = await _usage(session, user_id, period) if enabled else _Usage(period.minutes)
     asked = await _questions(session, user_id, now) if enabled else 0
     entries = []
     if enabled and history:
@@ -317,6 +406,7 @@ async def account_info(
             {
                 "kind": entry.kind,
                 "minutes": entry.minutes,
+                "bonus_minutes": entry.bonus_minutes,
                 "lecture_id": entry.lecture_id,
                 "filename": filename,
                 "payment_id": entry.payment_id,
@@ -328,10 +418,15 @@ async def account_info(
     return {
         "plan": period.plan,
         "unlimited": period.unlimited,
-        "minutes_limit": period.minutes,
-        "minutes_available": max(0, period.minutes - held - used),
-        "minutes_reserved": held,
-        "minutes_used": used,
+        "minutes_limit": usage.available + usage.held + usage.used,
+        "minutes_available": usage.available,
+        "minutes_reserved": usage.held,
+        "minutes_used": usage.used,
+        "plan_minutes_limit": period.minutes,
+        "plan_minutes_available": usage.plan_available,
+        "bonus_available": usage.bonus_available,
+        "bonus_reserved": usage.bonus_reserved,
+        "bonus_used": usage.bonus_used,
         "questions_limit": period.questions,
         "questions_available": max(0, period.questions - asked),
         "questions_reset_at": _midnight(now) + timedelta(days=1),

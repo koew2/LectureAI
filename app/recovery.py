@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.db import create_database_engine
+from app.exam_models import Exam
 from app.models import AudioFile, LectureProcessingResult, LectureStatus
 from app.services.checkout import finish_lecture, reconcile_payments
 from app.services.event_log import add_event
@@ -24,6 +25,7 @@ from app.worker import (
     PRIORITY_SEPARATOR,
     STANDARD_PRIORITY,
     celery_app,
+    enqueue_exam,
     enqueue_lecture,
     lecture_lock_id,
 )
@@ -191,6 +193,70 @@ async def recover_due(
     return len(ready)
 
 
+async def publish_exam(exam_id: UUID, session: AsyncSession, settings: Settings) -> None:
+    try:
+        await run_in_threadpool(enqueue_exam, exam_id)
+    except Exception as exc:
+        # A publish timeout can still mean Redis accepted the task.
+        delay = min(settings.lecture_watch_interval_seconds, settings.lecture_stall_seconds)
+        pending = await session.scalar(
+            update(Exam)
+            .where(Exam.id == exam_id, Exam.status == "pending")
+            .values(
+                error_message="Очередь временно недоступна. Повторим отправку автоматически.",
+                next_dispatch_at=datetime.now(UTC) + timedelta(seconds=delay),
+            )
+            .returning(Exam)
+            .execution_options(populate_existing=True)
+        )
+        if pending is not None:
+            add_event(session, "exam_queue_failed", user_id=pending.user_id, error=exc)
+            await session.commit()
+
+
+async def recover_exams(
+    factory: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    *,
+    checked_at: datetime,
+    queued: frozenset[str],
+    worker_available: bool,
+) -> None:
+    due = (
+        select(Exam)
+        .where(Exam.next_dispatch_at <= checked_at, Exam.status.in_(IN_PROGRESS))
+        .order_by(Exam.next_dispatch_at)
+        .limit(50)
+        .with_for_update(skip_locked=True)
+    )
+    ready = []
+    async with factory() as session:
+        for exam in (await session.scalars(due)).all():
+            exam.next_dispatch_at = datetime.now(UTC) + timedelta(
+                seconds=settings.lecture_stall_seconds
+            )
+            if session.get_bind().dialect.name == "postgresql" and not await session.scalar(
+                text("SELECT pg_try_advisory_xact_lock(:key)"),
+                {"key": lecture_lock_id(exam.id)},
+            ):
+                continue
+            waiting = exam.status == "pending" and str(exam.id) in queued
+            if waiting and worker_available:
+                continue
+            if exam.recovery_attempts >= settings.lecture_recovery_limit:
+                exam.status = "failed"
+                exam.error_message = "Обработка не началась. Повторите подготовку."
+                exam.next_dispatch_at = None
+                continue
+            exam.recovery_attempts += 1
+            exam.status = "pending"
+            if not waiting:
+                ready.append(exam.id)
+        await session.commit()
+        for exam_id in ready:
+            await publish_exam(exam_id, session, settings)
+
+
 def _worker_responds() -> bool:
     return bool(celery_app.control.inspect(timeout=1.0).ping())
 
@@ -209,7 +275,7 @@ async def _queued_ids(settings: Settings) -> frozenset[str]:
                 for entry in batch:
                     try:
                         headers = json.loads(entry)["headers"]
-                        if headers["task"] == "eduflow.process_lecture":
+                        if headers["task"] in {"eduflow.process_lecture", "eduflow.process_exam"}:
                             tasks.add(str(headers["id"]))
                     except (ValueError, KeyError, TypeError):
                         continue
@@ -251,11 +317,14 @@ async def _watch_queue(factory: async_sessionmaker[AsyncSession], settings: Sett
                         ).where(AudioFile.status == LectureStatus.pending)
                     )
                 ).one()
+                exam_due = await session.scalar(
+                    select(Exam.id).where(Exam.next_dispatch_at <= checked_at).limit(1)
+                )
             queued: frozenset[str] = frozenset()
             available = False
-            if oldest is not None:
+            if oldest is not None or exam_due:
                 try:
-                    if deadline is None or deadline.replace(tzinfo=UTC) <= checked_at:
+                    if exam_due or deadline is None or deadline.replace(tzinfo=UTC) <= checked_at:
                         queued = await _queued_ids(settings)
                     available = await asyncio.to_thread(_worker_responds)
                 except Exception as exc:
@@ -270,6 +339,14 @@ async def _watch_queue(factory: async_sessionmaker[AsyncSession], settings: Sett
             await recover_due(
                 factory, settings, queued=queued, worker_available=available, checked_at=checked_at
             )
+            if exam_due:
+                await recover_exams(
+                    factory,
+                    settings,
+                    checked_at=checked_at,
+                    queued=queued,
+                    worker_available=available,
+                )
         except Exception as exc:
             logger.warning("Lecture queue monitor failed (%s)", type(exc).__name__)
         await asyncio.sleep(settings.lecture_watch_interval_seconds)

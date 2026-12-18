@@ -2,6 +2,7 @@ export const pages = {
   home: "Главная", subjects: "Мои предметы", lectures: "Лекции", notes: "Конспекты",
   cards: "Карточки", tests: "Тесты", stats: "Статистика", upload: "Новая лекция",
   billing: "Тариф и баланс",
+  exams: "Подготовиться к экзамену", referrals: "Пригласи одногруппника", telegram: "Telegram",
 };
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const listPages = ["lectures", "notes", "cards", "tests", "stats"];
@@ -15,6 +16,7 @@ export function studyRoute(hash) {
     return { page, id, tab: valid.includes(tab) ? tab : "summary" };
   }
   if (!Object.hasOwn(pages, page)) return { page: "home" };
+  if (page === "exams" && uuid.test(id)) return { page, id };
   const filter = new URLSearchParams(params);
   const subject = filter.get("subject");
   if (listPages.includes(page) || page === "upload") {

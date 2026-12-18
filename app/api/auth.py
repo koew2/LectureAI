@@ -38,6 +38,7 @@ from app.core.security import (
     password_hash,
 )
 from app.models import RefreshSession, RegistrationCode, User
+from app.referral_models import Referral
 from app.schemas import (
     RefreshRequest,
     RegisterConfirmRequest,
@@ -47,6 +48,7 @@ from app.schemas import (
 )
 from app.services.event_log import add_event, record_event
 from app.services.mail import send_registration_code
+from app.services.referrals import resolve_referrer
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 logger = logging.getLogger(__name__)
@@ -115,11 +117,18 @@ def issue_tokens(
 
 
 @router.post("/register", status_code=204, dependencies=[Depends(limit_auth)])
-async def register(body: RegisterRequest, session: SessionDep, settings: SettingsDep) -> Response:
+async def register(
+    body: RegisterRequest, request: Request, session: SessionDep, settings: SettingsDep
+) -> Response:
     """Send a six-digit email code after validating the registration form."""
     email = normalize_email(body.email)
     if await session.scalar(select(User.id).where(User.email == email)) is not None:
         raise HTTPException(status_code=409, detail="Email is already registered")
+    referrer_id = await resolve_referrer(session, settings, body.referral_code, email)
+    if referrer_id is not None:
+        signed_in = await cookie_user(request, session, settings, browser=True)
+        if signed_in is not None and signed_in.id == referrer_id:
+            raise HTTPException(400, "Invalid referral code")
 
     code = f"{randbelow(1_000_000):06d}"
     digest = registration_code_digest(email, code, settings)
@@ -127,7 +136,11 @@ async def register(body: RegisterRequest, session: SessionDep, settings: Setting
     await session.execute(delete(RegistrationCode).where(RegistrationCode.expires_at <= now))
     insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else postgres_insert
     statement = insert(RegistrationCode).values(
-        email=email, digest=digest, expires_at=now + CODE_LIFETIME, attempts_left=CODE_ATTEMPTS
+        email=email,
+        digest=digest,
+        expires_at=now + CODE_LIFETIME,
+        attempts_left=CODE_ATTEMPTS,
+        referrer_id=referrer_id,
     )
     saved = await session.scalar(
         statement.on_conflict_do_update(
@@ -136,6 +149,7 @@ async def register(body: RegisterRequest, session: SessionDep, settings: Setting
                 "digest": statement.excluded.digest,
                 "expires_at": statement.excluded.expires_at,
                 "attempts_left": statement.excluded.attempts_left,
+                "referrer_id": statement.excluded.referrer_id,
             },
             where=RegistrationCode.expires_at <= now + CODE_LIFETIME - CODE_RESEND_DELAY,
         ).returning(RegistrationCode.email)
@@ -177,7 +191,7 @@ async def confirm_registration(
 ) -> User:
     """Create an account and consume its email code in the same transaction."""
     email = normalize_email(body.email)
-    digest = await session.scalar(
+    result = await session.execute(
         update(RegistrationCode)
         .where(
             RegistrationCode.email == email,
@@ -185,19 +199,34 @@ async def confirm_registration(
             RegistrationCode.attempts_left > 0,
         )
         .values(attempts_left=RegistrationCode.attempts_left - 1)
-        .returning(RegistrationCode.digest)
+        .returning(RegistrationCode.digest, RegistrationCode.referrer_id)
     )
-    if digest is None or not hmac.compare_digest(
-        digest, registration_code_digest(email, body.code, settings)
+    challenge = result.one_or_none()
+    if challenge is None or not hmac.compare_digest(
+        challenge.digest, registration_code_digest(email, body.code, settings)
     ):
         await session.commit()
         raise HTTPException(status_code=400, detail="Invalid or expired registration code")
+    # Never allow a confirmation payload to add or replace an inviter.
+    if body.referral_code is not None:
+        owner_id = await resolve_referrer(session, settings, body.referral_code, email)
+        if owner_id != challenge.referrer_id:
+            raise HTTPException(400, "Invalid referral code")
     hashed = await run_in_threadpool(password_hash.hash, body.password.get_secret_value())
     await session.execute(delete(RegistrationCode).where(RegistrationCode.email == email))
     user = User(email=email, username=body.username, hashed_password=hashed)
     session.add(user)
     try:
         await session.flush()
+        if challenge.referrer_id is not None and settings.billing_mode != "off":
+            session.add(
+                Referral(
+                    referrer_id=challenge.referrer_id,
+                    invitee_id=user.id,
+                    bonus_minutes=settings.referral_bonus_minutes,
+                    count_trial=settings.referral_count_trial,
+                )
+            )
         add_event(session, "user_registered", user_id=user.id)
         await session.commit()
     except IntegrityError as exc:
