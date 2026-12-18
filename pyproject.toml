@@ -23,6 +23,7 @@ dependencies = [
     "celery[redis]>=5.4,<6",
     "redis>=5.2,<7",
     "openai>=1.60,<3",
+    "httpx>=0.28,<1",
     "python-docx>=1.2,<2",
     "reportlab>=4.4.4,<5",
 ]
@@ -31,7 +32,6 @@ dependencies = [
 # Faster-Whisper 1.2.1 uses av.open(metadata_errors=...), removed in PyAV 19.
 worker = ["faster-whisper>=1.1,<2", "av>=11,<19"]
 dev = [
-    "httpx>=0.28,<1",
     "pytest>=8.3,<10",
     "pytest-asyncio>=0.25,<2",
     "aiosqlite>=0.20,<1",

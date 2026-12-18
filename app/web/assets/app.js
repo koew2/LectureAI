@@ -2,6 +2,7 @@ import { canExportVtt, clock, exportText, fillLanguages, languageName, limitText
 import { clearPlayer, mountPlayer } from "./player.js?v=1";
 import { createCabinet } from "./cabinet.js";
 import { createQuiz } from "./quiz.js";
+import { billingError, createBilling } from "./billing.js";
 import { readTrials, storeTrials, showOtherTrials, setUploadMode, showFileDuration, showTrialActions } from "./trial-ui.js?v=1";
 
 const byId = (id) => document.getElementById(id);
@@ -95,6 +96,7 @@ const cabinet = createCabinet({
     showOtherTrials(trials, null, openLecture);
   },
 });
+const billing = createBilling({ request, api: authorized, json, showAuth, openLecture });
 const quiz = createQuiz(authorized, json, (tab) => {
   selectTab(tab);
   byId("tab-" + tab).focus();
@@ -216,6 +218,7 @@ function setSession(value, restoreTrial = true) {
   session = value;
   updateAdminControls(value?.is_admin);
   setUploadMode(!!value);
+  billing.session(value);
   byId("account").textContent = value ? "Выйти" : "Войти";
   byId("header-register").hidden = !!value;
   byId("header-library").hidden = !value;
@@ -237,6 +240,7 @@ function setSession(value, restoreTrial = true) {
 }
 
 function clearResult() {
+  billing.lecture(null);
   quiz.clear();
   detailRequest++;
   byId("refresh-lecture").disabled = false;
@@ -348,10 +352,11 @@ async function login(email, secret) {
   const saveId = intent === "save" && isTrial() ? activeId : null;
   const selection = intent === "upload" && fileInput.files.length
     ? { file: fileInput.files[0], language: byId("upload-language").value } : null;
-  setSession(timedAccess(pair), !saveId);
+  setSession(timedAccess(pair), !saveId && intent !== "billing");
   announceSession("login");
   notice("session-notice");
   authDialog.close();
+  if (intent === "billing") return billing.afterLogin();
   if (saveId) {
     await claimTrial(saveId);
     return;
@@ -777,9 +782,10 @@ function prepareFullUpload(selection = null) {
   } else fileInput.value = "";
   cabinet.upload();
   (selected ? byId("submit-upload") : fileInput).focus({ preventScroll: true });
-  notice("upload-notice", selected
-    ? "Исходная запись выбрана. Нажми «Начать обработку», чтобы добавить полную лекцию отдельно."
-    : "Выбери исходную запись. Полная лекция появится в библиотеке отдельно.");
+  const prompt = selected ? "Исходная запись выбрана. " : "Выбери исходную запись. ";
+  notice("upload-notice", prompt + (billing.enabled()
+    ? "Сначала покажем, сколько минут понадобится для полной лекции. Проба останется отдельно."
+    : "Полная лекция появится в библиотеке отдельно."));
 }
 
 byId("save-trial").addEventListener("click", () => session ? claimTrial() : showAuth(true, "save"));
@@ -790,7 +796,7 @@ function renderLectureActions(lecture) {
   const review = lecture.status === "needs_review";
   const failed = lecture.status === "failed";
   const busy = retryingId === lecture.id;
-  const hasText = !!lecture.transcription?.clean_text;
+  const hasText = !!(lecture.transcription?.clean_text || lecture.review_sample);
   const language = lecture.detected_language || lecture.language;
   const info = byId("language-info");
   info.hidden = !hasText || !language || language === "auto";
@@ -801,7 +807,7 @@ function renderLectureActions(lecture) {
   }
   byId("lecture-actions").hidden = isProcessing(lecture) || (isTrial(lecture.id) && !lecture.original_duration);
   byId("review-preview").hidden = !review;
-  const sample = lecture.transcription?.clean_text || "";
+  const sample = lecture.review_sample || lecture.transcription?.clean_text || "";
   byId("review-sample").textContent = review ? sample.slice(0, 300) + (sample.length > 300 ? "…" : "") : "";
   byId("confirm-language").hidden = !review;
   const retry = byId("retry-lecture");
@@ -831,6 +837,11 @@ async function retryLecture(action) {
   try {
     const queued = await requestResult(id, "/retry", json(action));
     if (current !== session) return;
+    if (queued.minutes != null) {
+      if (activeId !== id) return void billing.refresh();
+      notice("retry-notice");
+      return void billing.offer(queued);
+    }
     if (action.language && chatByLecture.has(id)) {
       const draft = getChat(id).question;
       chatByLecture.delete(id);
@@ -852,13 +863,16 @@ async function retryLecture(action) {
     await loadLecture();
   } catch (error) {
     if (current !== session || activeId !== id) return;
-    if (error.status === 409) {
+    if (error.status === 409 && !/[А-Яа-я]/.test(error.detail)) {
       notice("retry-notice");
       if (error.detail === "Lecture is already queued" && activeLecture) {
         displayLecture({ ...activeLecture, status: "pending", stalled: false, error_message: null });
       }
       await loadLecture();
-    } else notice("retry-notice", error.message, true);
+    } else {
+      notice("retry-notice", billingError(error), true);
+      if (error.status === 402) void billing.refresh();
+    }
   } finally {
     if (current === session && retryingId === id) {
       retryingId = null;
@@ -919,7 +933,7 @@ byId("upload-form").addEventListener("submit", async (event) => {
   const submit = event.currentTarget.querySelector('button[type="submit"]');
   submit.disabled = fileInput.disabled = byId("upload-language").disabled = true;
   subject.disabled = byId("add-upload-subject").disabled = true;
-  notice("upload-notice", "Отправляем запись…");
+  notice("upload-notice", current && billing.enabled() ? "Загружаем запись и проверяем длительность…" : "Отправляем запись…");
   try {
     const result = current
       ? await authorized("/lectures/upload", { method: "POST", body: data })
@@ -930,9 +944,11 @@ byId("upload-form").addEventListener("submit", async (event) => {
       notice("upload-notice");
       subject.value = "";
       if (byId("upload-panel").hidden) {
-        void cabinet.refresh();
+        if (result.minutes != null) void billing.refresh();
+        else void cabinet.refresh();
         return;
       }
+      if (result.minutes != null) return void billing.offer(result);
     } else {
       trials.set(result.id, Date.now());
       storeTrials(trials);
@@ -944,11 +960,11 @@ byId("upload-form").addEventListener("submit", async (event) => {
   } catch (error) {
     if (session !== current) return;
     const message = {
-      409: "Лимит хранения аудио в аккаунте исчерпан.",
+      409: error.detail === "Account audio storage quota exceeded" && "Лимит хранения аудио в аккаунте исчерпан.",
       429: `Лимит обработок исчерпан. Попробуй через ${Math.ceil((error.retryAfter || 60) / 60)} мин.`,
       507: "На сервере мало места. Попробуй загрузить запись позже.",
     }[error.status];
-    notice("upload-notice", message || error.message, true);
+    notice("upload-notice", message || billingError(error), true);
   } finally {
     submit.disabled = fileInput.disabled = byId("upload-language").disabled = false;
     subject.disabled = byId("add-upload-subject").disabled = false;
@@ -985,6 +1001,7 @@ function displayLecture(data) {
   const previous = activeLecture;
   activeLecture = data;
   cabinet.showLecture(data);
+  if (!isTrial(data.id)) billing.lecture(data);
   byId("lecture-title").textContent = lectureName(data);
   notice("lecture-notice", statusText(data), data.status === "failed");
   showTrialActions(data, !!session);
@@ -1043,9 +1060,11 @@ async function loadLecture() {
 }
 
 function statusText(lecture) {
+  if (lecture.processing_step === "payment") return "Материалы готовы. Ждём подтверждения списания за лекцию.";
   if (lecture.stalled) return "Обработка задерживается. Запись сохранена. Мы проверим статус автоматически.";
   if (lecture.status === "pending") return "В очереди. Статус обновляется автоматически.";
   if (lecture.status === "processing") {
+    if (lecture.processing_step === "notes") return "Речь распознана. Готовим конспект и карточки…";
     if (lecture.requested_language) return "Распознаём запись заново. Предыдущий текст пока доступен.";
     if (lecture.transcription) return "Текст уже можно скачать. Готовим конспект и карточки…";
     return "Распознаём речь. Статус обновляется автоматически.";
@@ -1055,6 +1074,7 @@ function statusText(lecture) {
   }
   if (lecture.status === "failed") {
     const error = lecture.error_message || "";
+    if (error.startsWith("Резерв оплаты истёк")) return error;
     if (error.startsWith("Task queue")) return "Очередь недоступна. Запись сохранена, обработку можно запустить снова.";
     if (error === "No speech was detected in the recording") return "В записи не обнаружена речь. Проверь звук и попробуй ещё раз.";
     if (error === "Audio duration exceeds the configured limit or is invalid") return "Длительность записи превышает лимит или её не удалось определить.";
@@ -1330,9 +1350,10 @@ byId("chat-form").addEventListener("submit", async (event) => {
     chat.question = "";
     if (id === activeId) input.value = "";
   } catch (error) {
-    chat.error = error.message;
+    chat.error = billingError(error);
   } finally {
     chat.pending = false;
+    if (session === current) void billing.refresh();
     if (session === current && id === activeId && chatByLecture.get(id) === chat) renderChat();
   }
 });

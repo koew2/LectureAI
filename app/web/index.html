@@ -15,7 +15,8 @@
   <link rel="stylesheet" href="/assets/demo.css?v=2">
   <link rel="stylesheet" href="/assets/cabinet.css?v=1">
   <link rel="stylesheet" href="/assets/quiz.css?v=1">
-  <script type="module" src="/assets/app.js?v=11"></script>
+  <link rel="stylesheet" href="/assets/billing.css?v=1">
+  <script type="module" src="/assets/app.js?v=12"></script>
   <script type="module" src="/assets/demo.js?v=2"></script>
 </head>
 <body id="top">
@@ -26,6 +27,7 @@
       <nav id="navigation" aria-label="Основная навигация">
         <a href="#materials">Возможности</a>
         <a href="#how">Как это работает</a>
+        <a id="pricing-link" href="#pricing" hidden>Тарифы</a>
         <a href="#faq">Вопросы</a>
         <button id="menu-account" type="button">Создать аккаунт</button>
         <button id="open-admin" type="button" aria-haspopup="dialog" hidden>Админ-панель</button>
@@ -120,6 +122,14 @@
       </button>
     </section>
 
+    <section class="section wrap" id="pricing" aria-labelledby="pricing-title" hidden>
+      <div class="billing-row">
+        <h2 id="pricing-title">Тарифы</h2>
+        <p class="billing-hint"></p>
+      </div>
+      <div id="pricing-list"></div>
+    </section>
+
     <section class="section wrap" id="faq" aria-labelledby="faq-title">
       <h2 id="faq-title">Частые вопросы</h2>
       <div class="questions">
@@ -157,6 +167,7 @@
           <a href="#study/cards"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#cards"/></svg>Карточки</a>
           <a href="#study/tests"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#test"/></svg>Тесты</a>
           <a href="#study/stats"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#stats"/></svg>Статистика</a>
+          <a id="billing-link" href="#study/billing" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20M6 15h4"/></svg>Тариф и баланс</a>
           <button type="button" id="study-admin" hidden>Админ-панель</button>
           <a id="study-docs" href="/docs" hidden>Документация API</a>
           <button type="button" id="study-logout"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#exit"/></svg>Выйти</button>
@@ -167,12 +178,29 @@
         <div id="study-heading" hidden>
           <h1 id="study-title" tabindex="-1"></h1>
           <a id="back-library" class="text-link" href="#study/lectures" hidden><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#back"/></svg><span>К лекциям</span></a>
+          <a id="billing-shortcut" class="text-link" href="#study/billing" title="Открыть тариф и баланс" hidden></a>
         </div>
         <div id="pending-trial" class="action-row" hidden>
           <span>Несохранённые пробы в этой вкладке</span>
           <div class="action-row" id="other-trials"></div>
         </div>
         <div id="study-error" role="alert" hidden><span></span> <button type="button" class="text-link" id="study-reload">Повторить</button></div>
+        <div id="billing-page" hidden>
+          <div class="billing-row">
+            <p class="billing-hint"></p>
+            <button type="button" class="text-link" id="billing-reload">Обновить баланс</button>
+          </div>
+          <p class="notice error" id="billing-status" role="status"></p>
+          <section id="billing-balance" aria-label="Остаток по тарифу"></section>
+          <section id="billing-waiting" hidden>
+            <h2>Ждут подтверждения</h2>
+            <ul id="billing-pending"></ul>
+          </section>
+          <h2>Тарифы</h2>
+          <div id="billing-plans"></div>
+          <h2>История операций</h2>
+          <ol id="billing-history"></ol>
+        </div>
         <div id="study-stats" hidden>
           <dl id="study-metrics"></dl>
           <div id="study-progress">
@@ -190,6 +218,7 @@
           <div class="panel" id="upload-panel">
             <form id="upload-form">
               <h3>Новая лекция</h3>
+              <a class="text-link" id="billing-resume" href="#study/billing" hidden>Вернуться к неподтверждённым операциям</a>
               <div class="upload-area" id="drop-zone">
                 <label for="audio-file"><span>Выбрать аудиофайл</span><span>Выбрать другой файл</span></label>
                 <input id="audio-file" type="file" name="file" accept=".mp3,.wav,.m4a" required aria-describedby="audio-hint upload-limits">
@@ -254,6 +283,7 @@
           <div class="panel-heading"><h3 id="lecture-title" tabindex="-1"></h3><button type="button" class="button outline small" id="refresh-lecture"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#refresh"/></svg>Обновить статус</button></div>
           <button type="button" id="lecture-subject" class="text-link" hidden><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#folder"/></svg><span></span><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#down"/></svg></button>
           <p id="lecture-notice" class="notice" role="status"></p>
+          <a id="billing-lecture" class="text-link" href="#study/billing"></a>
           <div id="trial-actions" hidden>
             <p id="trial-info"></p>
             <div class="action-row">
@@ -322,6 +352,7 @@
             <div id="view-quiz" role="tabpanel" aria-labelledby="tab-quiz" hidden></div>
             <div id="view-chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
               <p class="muted" id="chat-hint">Каждый вопрос тьютор разбирает отдельно. Укажи тему в самом вопросе.</p>
+              <a id="billing-chat" class="text-link" href="#study/billing"></a>
               <div id="chat-log" role="log" aria-label="Диалог с тьютором"></div>
               <form id="chat-form"><label for="question">Вопрос по лекции</label><textarea id="question" rows="3" maxlength="4000" required placeholder="Например, объясни основную идею лекции"></textarea><button class="button primary" id="chat-submit" type="submit"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#send"/></svg>Отправить вопрос</button></form>
               <p id="chat-notice" class="notice" role="status" hidden></p>
@@ -351,6 +382,16 @@
       <div class="footer-bottom"><span>CDA</span><a href="#top">Наверх ↑</a></div>
     </div>
   </footer>
+
+  <dialog id="billing-dialog" aria-labelledby="billing-title" aria-describedby="billing-test">
+    <div class="dialog-inner">
+      <button type="button" id="billing-close" class="close" aria-label="Закрыть">×</button>
+      <h2 id="billing-title" tabindex="-1"></h2>
+      <p class="billing-hint" id="billing-test"></p>
+      <div id="billing-body"></div>
+      <p class="notice" id="billing-notice" role="status"></p>
+    </div>
+  </dialog>
 
   <dialog id="subject-dialog" aria-labelledby="subject-dialog-title">
     <div class="dialog-inner">

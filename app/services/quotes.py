@@ -1,0 +1,109 @@
+"""Meter a temporary upload without holding global storage locks during decoding."""
+
+import hashlib
+from datetime import UTC, datetime
+from pathlib import Path, PureWindowsPath
+from uuid import UUID, uuid4
+
+from anyio import CancelScope, CapacityLimiter, to_thread
+from fastapi import HTTPException
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import UploadFile
+
+from app.checkout_models import Quote
+from app.core.config import Settings
+from app.models import AudioFile
+from app.schemas import UploadResponse
+from app.services.checkout import DRAFT_LIFETIME, Offer, lock_file, offer
+from app.services.storage import check_account_upload_quota, discard_upload, save_upload
+from app.services.transcription import FasterWhisperTranscriber, InvalidAudio
+
+_DECODERS = CapacityLimiter(2)
+
+
+def _measure(settings: Settings, path: Path) -> tuple[float, str]:
+    with path.open("rb") as fh:
+        digest = hashlib.file_digest(fh, "sha256").hexdigest()
+    return FasterWhisperTranscriber(settings).measure_seconds(path), digest
+
+
+async def _storage_lock(session: AsyncSession) -> None:
+    if session.get_bind().dialect.name == "postgresql":
+        await session.execute(text("SELECT pg_advisory_xact_lock(1063985410, 1)"))
+
+
+async def account_paths(session: AsyncSession, user_id: UUID) -> list[str]:
+    # During confirmation the same path can belong to both a quote and a lecture.
+    files = select(AudioFile.file_path).where(AudioFile.user_id == user_id)
+    drafts = select(Quote.file_path).where(Quote.user_id == user_id)
+    return list(await session.scalars(files.union(drafts)))
+
+
+async def store_quote(
+    session: AsyncSession,
+    settings: Settings,
+    user_id: UUID,
+    file: UploadFile,
+    size: int,
+    language: str,
+    subject_id: UUID | None,
+) -> Offer | UploadResponse:
+    file_id = uuid4()
+    path = None
+    committed = False
+    try:
+        await _storage_lock(session)
+        path = await save_upload(file, file_id, settings)
+        await session.commit()
+        duration, digest = await to_thread.run_sync(_measure, settings, path, limiter=_DECODERS)
+        await _storage_lock(session)
+        existing_id = await session.scalar(
+            select(Quote.id).where(Quote.user_id == user_id, Quote.digest == digest)
+        )
+        if existing_id:
+            lecture, existing = await lock_file(session, user_id, existing_id)
+            # Reupload after a lost response must not start a second paid job.
+            if existing.state in {"ready", "paying"}:
+                if existing.state == "ready":
+                    existing.language = language
+                    existing.subject_id = subject_id
+                    existing.expires_at = datetime.now(UTC) + DRAFT_LIFETIME
+                    if lecture:
+                        lecture.subject_id = subject_id
+                        lecture.requested_language = (
+                            language if language != lecture.language else None
+                        )
+                await session.commit()
+                return offer(existing, settings)
+            if lecture is None:
+                raise HTTPException(409, "Проверь состояние записи в кабинете")
+            return UploadResponse(id=existing.id, status=lecture.status)
+        await check_account_upload_quota(
+            await account_paths(session, user_id), size, settings.upload_quota_bytes
+        )
+        quote = Quote(
+            id=file_id,
+            user_id=user_id,
+            subject_id=subject_id,
+            digest=digest,
+            filename=PureWindowsPath(file.filename or "").name.replace("\x00", "")[:255],
+            file_path=str(path),
+            language=language,
+            duration=duration,
+            expires_at=datetime.now(UTC) + DRAFT_LIFETIME,
+        )
+        session.add(quote)
+        await session.flush()
+        # If the commit reply is lost, the row can already be durable.
+        committed = True
+        await session.commit()
+        return offer(quote, settings)
+    except InvalidAudio:
+        raise HTTPException(
+            422, "Не удалось прочитать аудио. Проверь формат и длительность."
+        ) from None
+    finally:
+        if path and not committed:
+            with CancelScope(shield=True):
+                await discard_upload(path, file_id)

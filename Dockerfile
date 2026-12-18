@@ -15,6 +15,8 @@ RUN python -m pip install -r /tmp/api.txt
 RUN mkdir -p /srv/eduflow/uploads && chown eduflow:eduflow /srv/eduflow/uploads
 
 FROM base AS api
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app

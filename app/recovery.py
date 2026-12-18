@@ -3,9 +3,9 @@
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable
 from datetime import UTC, datetime, timedelta
-from typing import cast
+from typing import Protocol, cast
 from uuid import UUID
 
 from fastapi.concurrency import run_in_threadpool
@@ -16,10 +16,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings, get_settings
 from app.db import create_database_engine
 from app.models import AudioFile, LectureProcessingResult, LectureStatus
+from app.services.checkout import finish_lecture, reconcile_payments
 from app.services.event_log import add_event
 from app.services.mail import notify_lecture_owner
 from app.services.trials import expire_trials
-from app.worker import celery_app, enqueue_lecture, lecture_lock_id
+from app.worker import (
+    PRIORITY_SEPARATOR,
+    STANDARD_PRIORITY,
+    celery_app,
+    enqueue_lecture,
+    lecture_lock_id,
+)
 
 logger = logging.getLogger(__name__)
 QUEUE_DELAY = "Task queue delivery is delayed. Automatic recovery is scheduled."
@@ -40,7 +47,7 @@ def schedule_lecture(lecture: AudioFile, settings: Settings) -> None:
 
 
 def is_stalled(lecture: AudioFile, settings: Settings) -> bool:
-    if lecture.status not in IN_PROGRESS:
+    if lecture.awaiting_capture or lecture.status not in IN_PROGRESS:
         return False
     updated = lecture.updated_at.replace(tzinfo=lecture.updated_at.tzinfo or UTC)
     return (
@@ -49,15 +56,24 @@ def is_stalled(lecture: AudioFile, settings: Settings) -> bool:
     )
 
 
+class _Enqueue(Protocol):
+    def __call__(self, file_id: UUID, *, priority: bool = False) -> None: ...
+
+
 async def publish(
     file_id: UUID,
     session: AsyncSession,
     settings: Settings,
-    enqueue: Callable[[UUID], None],
+    enqueue: _Enqueue,
 ) -> LectureStatus:
     """A missing broker acknowledgement is ambiguous. Keep the durable task pending."""
+    # Read the persisted priority for both the first dispatch and every recovery.
+    lecture = await session.get(AudioFile, file_id) if settings.billing_mode != "off" else None
     try:
-        await run_in_threadpool(enqueue, file_id)
+        if lecture is not None and lecture.billing_priority:
+            await run_in_threadpool(enqueue, file_id, priority=True)
+        else:
+            await run_in_threadpool(enqueue, file_id)
     except Exception as exc:
         delayed = await session.scalar(
             update(AudioFile)
@@ -91,7 +107,9 @@ async def recover_due(
     """Reserve work in PostgreSQL before publishing. Competing API instances skip locked rows."""
     now = datetime.now(UTC)
     interval = timedelta(seconds=settings.lecture_stall_seconds)
-    statement = select(AudioFile).where(AudioFile.status.in_(IN_PROGRESS))
+    statement = select(AudioFile).where(
+        AudioFile.status.in_(IN_PROGRESS), AudioFile.awaiting_capture.is_(False)
+    )
     if not force:
         statement = statement.where(
             or_(
@@ -100,8 +118,10 @@ async def recover_due(
             )
         ).limit(50)
     statement = statement.order_by(AudioFile.next_dispatch_at).with_for_update(skip_locked=True)
-    ready: list[UUID] = []
-    failed: list[UUID] = []
+    # Keep these rows in the identity map across commit so publish can read their
+    # priority without a separate query and an open transaction for every message.
+    ready: list[AudioFile] = []
+    failed: list[AudioFile] = []
     async with factory() as session:
         for lecture in (await session.scalars(statement)).all():
             if session.get_bind().dialect.name == "postgresql":
@@ -142,7 +162,7 @@ async def recover_due(
                     lecture_id=lecture.id,
                     level="error",
                 )
-                failed.append(lecture.id)
+                failed.append(lecture)
                 continue
             lecture.status = LectureStatus.pending
             lecture.error_message = QUEUE_DELAY
@@ -153,12 +173,18 @@ async def recover_due(
                 # Redis holds the original task. Only the worker needs to come back.
                 continue
             add_event(session, "lecture_requeued", user_id=lecture.user_id, lecture_id=lecture.id)
-            ready.append(lecture.id)
+            ready.append(lecture)
+        # Two monitors may have locked different lectures by the same set of users.
+        # Lock their accounts in a stable order and release only terminal failures.
+        for lecture in sorted(failed, key=lambda row: str(row.user_id)):
+            if lecture.user_id is not None:
+                await finish_lecture(session, settings, lecture, success=False)
+        failed_ids = [lecture.id for lecture in failed]
         await session.commit()
 
-        for file_id in ready:
-            await publish(file_id, session, settings, enqueue_lecture)
-        for file_id in failed:
+        for lecture in ready:
+            await publish(lecture.id, session, settings, enqueue_lecture)
+        for file_id in failed_ids:
             current = await session.get(AudioFile, file_id, populate_existing=True)
             if current is not None and current.status == LectureStatus.failed:
                 await notify_lecture_owner(session, settings, current)
@@ -170,27 +196,45 @@ def _worker_responds() -> bool:
 
 
 async def _queued_ids(settings: Settings) -> frozenset[str]:
-    """Inspect only headers in Celery's default, non-priority Redis queue."""
-    queue = str(celery_app.conf.task_default_queue)
+    """Include both Redis priority lists when distinguishing backlog from lost jobs."""
+    default = str(celery_app.conf.task_default_queue)
     tasks: set[str] = set()
     async with Redis.from_url(
         settings.redis_url, socket_connect_timeout=2, socket_timeout=2
     ) as redis:
-        count = await cast(Awaitable[int], redis.llen(queue))
-        for start in range(0, count, 200):
-            batch = await cast(Awaitable[list[bytes]], redis.lrange(queue, start, start + 199))
-            for entry in batch:
-                try:
-                    headers = json.loads(entry)["headers"]
-                    if headers["task"] == "eduflow.process_lecture":
-                        tasks.add(str(headers["id"]))
-                except (ValueError, KeyError, TypeError):
-                    continue
+        for queue in (default, f"{default}{PRIORITY_SEPARATOR}{STANDARD_PRIORITY}"):
+            count = await cast(Awaitable[int], redis.llen(queue))
+            for start in range(0, count, 200):
+                batch = await cast(Awaitable[list[bytes]], redis.lrange(queue, start, start + 199))
+                for entry in batch:
+                    try:
+                        headers = json.loads(entry)["headers"]
+                        if headers["task"] == "eduflow.process_lecture":
+                            tasks.add(str(headers["id"]))
+                    except (ValueError, KeyError, TypeError):
+                        continue
     return frozenset(tasks)
 
 
 async def watch_lectures(factory: async_sessionmaker[AsyncSession], settings: Settings) -> None:
     """Recover without a separate scheduler, keeping liveness distinct from API readiness."""
+    async with asyncio.TaskGroup() as monitors:
+        monitors.create_task(_watch_queue(factory, settings))
+        if settings.billing_mode != "off":
+            monitors.create_task(_watch_payments(factory, settings))
+
+
+async def _watch_payments(factory: async_sessionmaker[AsyncSession], settings: Settings) -> None:
+    # A slow provider must never delay stalled worker detection or guest expiry.
+    while True:
+        try:
+            await reconcile_payments(factory, settings)
+        except Exception as exc:
+            logger.warning("Payment reconciliation failed (%s)", type(exc).__name__)
+        await asyncio.sleep(settings.lecture_watch_interval_seconds)
+
+
+async def _watch_queue(factory: async_sessionmaker[AsyncSession], settings: Settings) -> None:
     last_reply: datetime | None = None
     while True:
         try:

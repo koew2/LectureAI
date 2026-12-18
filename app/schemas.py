@@ -193,6 +193,8 @@ class LectureRetryRequest(BaseModel):
 
 class LectureResponse(LectureListItem):
     error_message: str | None
+    processing_step: Literal["notes", "payment"] | None = None
+    review_sample: str | None = None
     transcription: TranscriptionResponse | None
     summary: SummaryResponse | None
     point_segments: list[int | None] = Field(default_factory=list)

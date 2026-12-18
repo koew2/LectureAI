@@ -20,6 +20,7 @@ from app.api import (
     admin,
     audio,
     auth,
+    billing,
     docs,
     exports,
     lectures,
@@ -106,6 +107,7 @@ app = FastAPI(
 )
 app.add_middleware(SafeErrorMiddleware)
 app.include_router(auth.router, prefix="/api/v1")
+app.include_router(billing.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(lectures.router, prefix="/api/v1")
 app.include_router(subjects.router, prefix="/api/v1")

@@ -15,6 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.api.deps import CurrentUser, SessionDep, SettingsDep, owned_lecture
 from app.api.limits import limit_chat, limit_upload
 from app.api.subjects import owned_subject
+from app.checkout_models import Quote
 from app.core.config import Settings
 from app.models import AudioFile, LectureStatus
 from app.recovery import is_stalled, publish, schedule_lecture
@@ -28,7 +29,10 @@ from app.schemas import (
     UploadResponse,
 )
 from app.services.ai import AIService, AIUnavailable
+from app.services.billing import reserve_question, settle_question
+from app.services.checkout import Offer, prepare_retry
 from app.services.event_log import add_event, record_event
+from app.services.quotes import store_quote
 from app.services.storage import (
     check_account_upload_quota,
     discard_upload,
@@ -104,7 +108,7 @@ async def list_lectures(
 
 @router.post(
     "/upload",
-    response_model=UploadResponse,
+    response_model=UploadResponse | Offer,
     status_code=202,
     dependencies=[Depends(limit_upload)],
     responses={
@@ -118,8 +122,14 @@ async def list_lectures(
 )
 async def upload_lecture(
     request: Request, user: CurrentUser, session: SessionDep, settings: SettingsDep
-) -> UploadResponse:
+) -> UploadResponse | Offer:
     """Accept mp3/wav/m4a for background validation, transcription and study generation."""
+    if settings.billing_mode != "off":
+        async with open_audio_upload(request, settings) as (file, size, language, subject_id):
+            selected = _validate_language(language or settings.whisper_language or "auto")
+            if subject_id is not None:
+                await owned_subject(subject_id, user.id, session)
+            return await store_quote(session, settings, user.id, file, size, selected, subject_id)
     return await store_lecture(request, session, settings, user_id=user.id)
 
 
@@ -231,7 +241,7 @@ async def move_lecture(
 
 @router.post(
     "/{file_id}/retry",
-    response_model=UploadResponse,
+    response_model=UploadResponse | Offer,
     status_code=202,
     dependencies=[Depends(limit_upload)],
 )
@@ -241,7 +251,7 @@ async def retry_lecture(
     user: CurrentUser,
     session: SessionDep,
     settings: SettingsDep,
-) -> UploadResponse:
+) -> UploadResponse | Offer:
     """Retry a failed stage, confirm a low-confidence transcript or change its language."""
     lecture = await _locked_lecture(file_id, user.id, session)
     return await schedule_retry(lecture, body, session, settings)
@@ -249,7 +259,7 @@ async def retry_lecture(
 
 async def schedule_retry(
     lecture: AudioFile, body: LectureRetryRequest, session: SessionDep, settings: Settings
-) -> UploadResponse:
+) -> UploadResponse | Offer:
     file_id = lecture.id
     if lecture.status in (LectureStatus.pending, LectureStatus.processing):
         raise HTTPException(status_code=409, detail="Lecture is already queued")
@@ -261,6 +271,8 @@ async def schedule_retry(
             raise HTTPException(status_code=409, detail="No language review is pending")
     elif lecture.status != LectureStatus.failed:
         raise HTTPException(status_code=409, detail="Choose a language or confirm the transcript")
+    if proposal := await prepare_retry(session, settings, lecture):
+        return proposal
     schedule_lecture(lecture, settings)
     add_event(session, "lecture_retried", user_id=lecture.user_id, lecture_id=file_id)
     await session.commit()
@@ -276,6 +288,18 @@ async def get_lecture(
     lecture = await owned_lecture(file_id, user.id, session)
     result = LectureResponse.model_validate(lecture)
     result.stalled = is_stalled(lecture, settings)
+    if settings.billing_mode != "off" and lecture.status != LectureStatus.completed:
+        quote = await session.get(Quote, lecture.id)
+        if quote and quote.state != "done":
+            # Do not expose a checkpoint or an unpublished result after an expired hold.
+            result.summary = None
+            if lecture.awaiting_capture:
+                result.processing_step = "payment"
+            elif result.transcription and lecture.status == LectureStatus.needs_review:
+                result.review_sample = result.transcription.clean_text[:300]
+            elif result.transcription and lecture.status == LectureStatus.processing:
+                result.processing_step = "notes"
+            result.transcription = None
     return result
 
 
@@ -293,12 +317,20 @@ async def chat(
         raise HTTPException(status_code=409, detail="Lecture processing is not completed")
     clean_text = lecture.transcription.clean_text
     user_id = user.id
-    await session.rollback()
+    question_id = await reserve_question(session, settings, user_id)
+    await session.commit()
+    successful = False
     try:
         answer = await AIService(settings).answer_question(clean_text, body.question)
+        successful = True
     except AIUnavailable as exc:
         await record_event(
             session, "chat_failed", user_id=user_id, lecture_id=file_id, error=exc, status_code=503
         )
         raise HTTPException(status_code=503, detail="AI provider is unavailable") from None
+    finally:
+        if question_id:
+            with CancelScope(shield=True):
+                await settle_question(session, settings, user_id, question_id, success=successful)
+                await session.commit()
     return ChatResponse(answer=answer)

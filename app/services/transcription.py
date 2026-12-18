@@ -1,7 +1,8 @@
-"""CPU/GPU Faster-Whisper adapter; media is decoded only inside the worker."""
+"""Bounded duration checks for quotes and worker-only Faster-Whisper transcription."""
 
 import json
 import math
+import os
 import subprocess
 from dataclasses import dataclass
 from functools import lru_cache
@@ -87,6 +88,69 @@ class FasterWhisperTranscriber:
         if not math.isfinite(duration) or not 0 < duration <= self.settings.max_audio_seconds:
             raise InvalidAudio("Audio duration exceeds the configured limit or is invalid")
         return duration
+
+    def measure_seconds(self, path: Path) -> float:
+        """Count decoded mono samples in the first audio stream, just like Whisper.
+
+        Tags and packet timestamps can disagree with the actual audio. Stream PCM
+        directly to the null device and read only FFmpeg's bounded progress output.
+        One extra sample distinguishes an exact fit from a clipped overlong input.
+        """
+        self._duration(path)  # Check the container and stream before decoding.
+        limit = self.settings.max_audio_seconds * SAMPLE_RATE
+        try:
+            result = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-nostdin",
+                    "-y",
+                    "-v",
+                    "error",
+                    "-xerror",
+                    "-threads",
+                    "1",
+                    "-filter_threads",
+                    "1",
+                    "-format_whitelist",
+                    "mp3,wav,mov",
+                    "-protocol_whitelist",
+                    "file",
+                    "-i",
+                    str(path),
+                    "-map",
+                    "0:a:0",
+                    "-vn",
+                    "-sn",
+                    "-dn",
+                    "-af",
+                    f"aresample={SAMPLE_RATE},atrim=end_sample={limit + 1},asetpts=N/SR/TB",
+                    "-ac",
+                    "1",
+                    "-f",
+                    "s16le",
+                    "-stats_period",
+                    "2",
+                    "-progress",
+                    "pipe:1",
+                    "-nostats",
+                    os.devnull,
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                check=True,
+                timeout=90,
+            )
+            # Only the last report counts. Reject incomplete progress on cancellation.
+            report = dict(line.split("=", 1) for line in result.stdout.splitlines())
+            size = int(report["total_size"])
+            if report["progress"] != "end" or size % 2:
+                raise InvalidAudio("Unable to decode the audio file")
+        except (subprocess.SubprocessError, KeyError, ValueError) as exc:
+            raise InvalidAudio("Unable to decode the audio file") from exc
+        if not 0 < size <= 2 * limit:
+            raise InvalidAudio("Audio duration exceeds the configured limit or is invalid")
+        return size / (2 * SAMPLE_RATE)
 
     def decode_preview(self, path: Path) -> tuple[float, bytes]:
         """Decode only the first five minutes. Never copy input tags or extra streams."""

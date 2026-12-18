@@ -1,0 +1,21 @@
+# Use with compose.yaml and --env-file .env.demo or .env.yookassa_test.
+# Keep separate project names for independent databases, brokers, uploads and models.
+name: lectureai-${BILLING_MODE:?Choose a sandbox env file}-sandbox
+services:
+  postgres:
+    ports: !override
+      - "127.0.0.1:${BILLING_POSTGRES_PORT:-35439}:5432"
+  redis:
+    ports: !override
+      - "127.0.0.1:${BILLING_REDIS_PORT:-36389}:6379"
+  mailpit:
+    ports: !override
+      - "127.0.0.1:${BILLING_MAIL_PORT:-38025}:8025"
+  migrate:
+    env_file: !override [".env.${BILLING_MODE}"]
+  api:
+    env_file: !override [".env.${BILLING_MODE}"]
+    ports: !override
+      - "127.0.0.1:${BILLING_HTTP_PORT:-38000}:8000"
+  worker:
+    env_file: !override [".env.${BILLING_MODE}"]

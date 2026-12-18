@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import EmailStr, Field, SecretStr, ValidationError, field_validator
+from pydantic import EmailStr, Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -42,6 +42,21 @@ class Settings(BaseSettings):
     trial_uploads_per_hour: int = Field(default=5, ge=1, le=1000)
     trial_global_per_hour: int = Field(default=40, ge=1, le=10000)
     trial_max_active: int = Field(default=100, ge=1, le=10000)
+    billing_mode: Literal["off", "demo", "yookassa_test"] = "off"
+    billing_preserve_existing: bool = True
+    billing_free_minutes: int = Field(default=30, ge=1, le=100000)
+    billing_student_minutes: int = Field(default=900, ge=1, le=100000)
+    billing_pro_minutes: int = Field(default=2400, ge=1, le=100000)
+    billing_free_questions: int = Field(default=5, ge=1, le=10000)
+    billing_student_questions: int = Field(default=50, ge=1, le=10000)
+    billing_pro_questions: int = Field(default=150, ge=1, le=10000)
+    billing_student_price: int = Field(default=199, ge=1, le=100000)
+    billing_pro_price: int = Field(default=399, ge=1, le=100000)
+    billing_single_price: int = Field(default=49, ge=1, le=100000)
+    billing_single_max_minutes: int = Field(default=90, ge=1, le=1440)
+    yookassa_shop_id: str = ""
+    yookassa_secret_key: SecretStr = SecretStr("")
+    yookassa_return_url: str = ""
     ai_provider: Literal["openai", "deepseek", "orcarouter", "openrouter"] = "openai"
     ai_base_url: str = ""
     ai_model: str = ""
@@ -60,6 +75,33 @@ class Settings(BaseSettings):
     lecture_stall_seconds: int = Field(default=300, ge=1, le=86400)
     lecture_watch_interval_seconds: int = Field(default=30, ge=1, le=3600)
     lecture_recovery_limit: int = Field(default=6, ge=1, le=50)
+
+    @model_validator(mode="after")
+    def check_sandbox(self) -> "Settings":
+        if self.billing_mode == "off":
+            return self
+        # A simulator must never share storage with a merchant or production database.
+        from sqlalchemy.engine import make_url
+
+        url = make_url(self.database_url)
+        if url.get_backend_name() != "sqlite" and not (url.database or "").endswith(
+            f"_{self.billing_mode}_sandbox"
+        ):
+            raise ValueError("Billing requires a dedicated database ending in _<mode>_sandbox")
+        if self.billing_mode == "yookassa_test":
+            target = urlsplit(self.yookassa_return_url)
+            if (
+                not self.yookassa_shop_id.isdecimal()
+                or not self.yookassa_secret_key.get_secret_value().startswith("test_")
+                or not target.hostname
+                or target.username is not None
+                or not (
+                    target.scheme == "https"
+                    or (target.scheme == "http" and target.hostname in {"localhost", "127.0.0.1"})
+                )
+            ):
+                raise ValueError("Configure a test shop, its test key and a return URL")
+        return self
 
     @field_validator("ai_base_url")
     @classmethod

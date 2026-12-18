@@ -46,6 +46,7 @@ async def factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
 def queue(monkeypatch: pytest.MonkeyPatch) -> Mock:
     mock = Mock()
     monkeypatch.setattr("app.api.lectures.enqueue_lecture", mock)
+    monkeypatch.setattr("app.worker.enqueue_lecture", mock)
     return mock
 
 

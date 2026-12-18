@@ -112,6 +112,8 @@ class AudioFile(Base):
     trial_digest: Mapped[str | None] = mapped_column(String(64))
     trial_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     original_duration: Mapped[float | None] = mapped_column(Float)
+    billing_priority: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    awaiting_capture: Mapped[bool] = mapped_column(Boolean, server_default=false())
     file_path: Mapped[str] = mapped_column(Text)
     filename: Mapped[str | None] = mapped_column(String(255))
     duration: Mapped[float | None] = mapped_column(Float)
@@ -244,3 +246,8 @@ class QuizAttempt(Base):
     total_count: Mapped[int]
     score: Mapped[int]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# Register the sandbox tables on the same metadata for Alembic and test fixtures.
+from app import billing_models as billing_models  # noqa: E402
+from app import checkout_models as checkout_models  # noqa: E402

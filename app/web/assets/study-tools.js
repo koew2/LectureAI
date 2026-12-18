@@ -1,6 +1,7 @@
 export const pages = {
   home: "Главная", subjects: "Мои предметы", lectures: "Лекции", notes: "Конспекты",
   cards: "Карточки", tests: "Тесты", stats: "Статистика", upload: "Новая лекция",
+  billing: "Тариф и баланс",
 };
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const listPages = ["lectures", "notes", "cards", "tests", "stats"];

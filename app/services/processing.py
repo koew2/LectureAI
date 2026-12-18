@@ -20,6 +20,7 @@ from app.models import (
     Transcription,
 )
 from app.services.ai import AIService, AITruncated, AIUnavailable
+from app.services.checkout import REVIEW_HOLD, finish_lecture
 from app.services.event_log import add_event
 from app.services.mail import notify_lecture_owner
 from app.services.storage import discard_upload
@@ -86,6 +87,7 @@ async def process_lecture(
             .where(
                 AudioFile.id == file_id,
                 AudioFile.status == LectureStatus.pending,
+                AudioFile.awaiting_capture.is_(False),
                 or_(AudioFile.user_id.is_not(None), AudioFile.trial_expires_at > now),
             )
             .values(
@@ -146,7 +148,10 @@ async def process_lecture(
                 current.requested_language = None
                 current.detected_language = transcript.detected_language
                 current.language_probability = transcript.language_probability
-                current.duration = transcript.duration
+                # Keep the decoded duration used for the quote, including across language
+                # changes. The container duration reported by Whisper can include padding.
+                if current.duration is None:
+                    current.duration = transcript.duration
                 current.updated_at = datetime.now(UTC)
                 current.next_dispatch_at = current.updated_at + timeout
                 if (
@@ -155,6 +160,8 @@ async def process_lecture(
                     and transcript.language_probability < LANGUAGE_REVIEW_THRESHOLD
                 ):
                     _finish(current, LectureStatus.needs_review)
+                    if settings.billing_mode != "off" and current.user_id is not None:
+                        current.next_dispatch_at = current.updated_at + REVIEW_HOLD
                     add_event(
                         session, "language_review", user_id=current.user_id, lecture_id=file_id
                     )
@@ -185,6 +192,12 @@ async def process_lecture(
                 )
             )
             _finish(current, LectureStatus.completed)
+            if current.user_id is not None:
+                await finish_lecture(session, settings, current, success=True)
+            if current.awaiting_capture:
+                # The payment monitor will publish and notify only after capture.
+                await session.commit()
+                return
             session.add(
                 LectureProcessingResult(
                     lecture_id=file_id, successful=True, finished_at=current.updated_at
@@ -213,6 +226,8 @@ async def process_lecture(
                     lecture_id=file_id,
                     error=exc,
                 )
+                if failed.user_id is not None:
+                    await finish_lecture(session, settings, failed, success=False)
                 await session.commit()
                 await notify_lecture_owner(session, settings, failed)
             logger.error("Lecture %s failed (%s)", file_id, type(exc).__name__)

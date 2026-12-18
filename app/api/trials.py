@@ -22,6 +22,7 @@ from app.models import AudioFile, LectureStatus, Summary
 from app.recovery import is_stalled
 from app.schemas import LectureRetryRequest, SummaryResponse, TrialResponse, UploadResponse
 from app.services.event_log import add_event
+from app.services.quotes import account_paths
 from app.services.storage import check_account_upload_quota
 from app.services.trials import TRIAL_LIFETIME, preview_path
 
@@ -153,7 +154,9 @@ async def retry_trial(
     trial = await _trial(request, file_id, session, lock=True)
     if trial.original_duration is None:
         raise HTTPException(409, "Upload another recording")
-    return await schedule_retry(trial, body, session, settings)
+    response = await schedule_retry(trial, body, session, settings)
+    assert isinstance(response, UploadResponse)  # Guest previews never enter checkout.
+    return response
 
 
 @router.post("/{file_id}/claim", dependencies=[Depends(require_browser)])
@@ -176,12 +179,12 @@ async def save_trial(
         or Path(trial.file_path) != preview
     ):
         raise HTTPException(409, "Trial is not ready")
-    paths = await session.scalars(select(AudioFile.file_path).where(AudioFile.user_id == user.id))
+    paths = await account_paths(session, user.id)
     try:
         size = (await run_in_threadpool(preview.stat)).st_size
     except OSError:
         raise HTTPException(404, "Audio not found") from None
-    await check_account_upload_quota(paths.all(), size, settings.upload_quota_bytes)
+    await check_account_upload_quota(paths, size, settings.upload_quota_bytes)
     trial.user_id = user.id
     trial.trial_digest = None
     trial.trial_expires_at = None

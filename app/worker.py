@@ -15,6 +15,12 @@ from app.services.ai import AIService
 from app.services.processing import process_lecture
 from app.services.transcription import FasterWhisperTranscriber
 
+# Kombu's Redis transport consumes the lowest-numbered nonempty list first.
+# Keep the unsuffixed list for Pro and old deployments' in-flight messages.
+PRO_PRIORITY = 0
+STANDARD_PRIORITY = 6
+PRIORITY_SEPARATOR = ":"
+
 # Configuration is loaded lazily so importing routes does not connect to Redis or PostgreSQL.
 celery_app = Celery("eduflow")
 celery_app.conf.update(
@@ -27,7 +33,12 @@ celery_app.conf.update(
     task_reject_on_worker_lost=True,
     broker_connection_retry_on_startup=True,
     broker_connection_timeout=5,
-    broker_transport_options={"visibility_timeout": 43200, "socket_timeout": 5},
+    broker_transport_options={
+        "visibility_timeout": 43200,
+        "socket_timeout": 5,
+        "priority_steps": [PRO_PRIORITY, STANDARD_PRIORITY],
+        "sep": PRIORITY_SEPARATOR,
+    },
     task_publish_retry=False,
     # A wedged decoder cannot hold a lecture's advisory lock indefinitely.
     task_time_limit=12 * 60 * 60,
@@ -43,10 +54,16 @@ def configure_broker(sender: Celery, **kwargs: object) -> None:
     sender.conf.broker_url = get_settings().redis_url
 
 
-def enqueue_lecture(file_id: UUID) -> None:
+def enqueue_lecture(file_id: UUID, *, priority: bool = False) -> None:
     """Publish only the identifier, never credentials or raw lecture text."""
-    celery_app.conf.broker_url = get_settings().redis_url
-    celery_app.send_task("eduflow.process_lecture", args=[str(file_id)], task_id=str(file_id))
+    settings = get_settings()
+    celery_app.conf.broker_url = settings.redis_url
+    celery_app.send_task(
+        "eduflow.process_lecture",
+        args=[str(file_id)],
+        task_id=str(file_id),
+        priority=PRO_PRIORITY if priority or settings.billing_mode == "off" else STANDARD_PRIORITY,
+    )
 
 
 def lecture_lock_id(file_id: UUID) -> int:
