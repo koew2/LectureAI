@@ -30,6 +30,7 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
   let searchTimer;
   let offset = 0;
   let back = "#study/lectures";
+  let initialSubject = "";
 
   function cancel() {
     revision++;
@@ -76,7 +77,6 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     for (const id of ["lecture-list", "study-title", "study-metrics", "progress-tracks", "library-notice"]) el(id).replaceChildren();
     search.value = "";
     el("upload-panel").hidden = false;
-    el("study-admin").hidden = !user?.is_admin;
     if (!user) {
       if (location.hash.startsWith("#study/")) history.replaceState(null, "", location.pathname + location.search);
       return;
@@ -120,7 +120,8 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     if (showList) setNotice("Загружаем лекции…");
     if (page === "upload") {
       const picker = el("upload-subject");
-      if (next.subject && next.subject !== "none") picker.value = next.subject;
+      initialSubject = next.subject && next.subject !== "none" ? next.subject : "";
+      if (initialSubject) picker.value = initialSubject;
       else if (!el("audio-file").files.length) picker.value = "";
     }
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -143,7 +144,10 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
 
   function lecture(id, tab) {
     if (!user) return;
-    if (Object.hasOwn(titles, route.page)) back = location.hash.startsWith("#study/") ? location.hash : "#study/home";
+    const saved = history.state?.studyList;
+    if (history.state?.owner === user.user_id && typeof saved === "string" &&
+        saved.startsWith("#study/") && Object.hasOwn(titles, studyRoute(saved).page)) back = saved;
+    else if (Object.hasOwn(titles, route.page)) back = filteredHash();
     else if (route.page === "upload") back = "#study/lectures";
     el("back-library").href = back;
     const from = studyRoute(back).page;
@@ -151,7 +155,9 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
       home: "На главную", notes: "К конспектам", tests: "К тестам", cards: "К карточкам", stats: "К статистике",
     })[from] || "К лекциям";
     const hash = "#study/lecture/" + id + "/" + tab;
-    if (location.hash !== hash) history.pushState(null, "", hash);
+    const state = { studyList: back, owner: user.user_id };
+    if (location.hash !== hash) history.pushState(state, "", hash);
+    else history.replaceState(state, "", hash);
     subjects.showLecture(null);
     display({ page: "lecture", id, tab });
   }
@@ -159,7 +165,7 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
   function tabChanged(name) {
     if (!user || route.page !== "lecture" || route.tab === name) return;
     route.tab = name;
-    history.replaceState(null, "", "#study/lecture/" + route.id + "/" + name);
+    history.replaceState(history.state, "", "#study/lecture/" + route.id + "/" + name);
   }
 
   function showLecture(data) {
@@ -206,8 +212,7 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     const row = node("li");
     const link = node("a", undefined, "lecture-row");
     const last = stats?.latest_score;
-    const isStats = route.page === "stats";
-    const tab = isStats && last != null ? "quiz" : materialTabs[route.page] || "summary";
+    const tab = route.page === "stats" ? "quiz" : materialTabs[route.page] || "summary";
     link.href = "#study/lecture/" + lecture.id + "/" + tab;
     const title = node("span");
     const date = new Date(lecture.created_at).toLocaleDateString("ru-RU", { day: "numeric", month: "short", year: "numeric" });
@@ -227,12 +232,12 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     return row;
   }
 
-  function renderList(append, count) {
+  function renderList(append, hasMore) {
     const home = route.page === "home";
     const details = new Map(progress.lectures.map((entry) => [entry.lecture_id, entry]));
     if (!append) list.replaceChildren();
     for (const row of rows.slice(list.childElementCount)) list.append(renderRow(row, details.get(row.id)));
-    more.hidden = home || count < pageSize;
+    more.hidden = home || !hasMore;
     const noMatches = route.q || route.subject;
     empty.hidden = !!rows.length || home || (route.page === "stats" && !progress.total_lectures);
     const returnToLectures = !noMatches && progress.total_lectures && route.page !== "lectures";
@@ -257,8 +262,10 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     const count = home ? 4 : append ? pageSize : Math.max(pageSize, offset);
     const loadRows = async () => {
       const items = [];
-      while (items.length < count) {
-        const size = Math.min(100, count - items.length);
+      // One lookahead item keeps the last page from offering an empty next page.
+      const target = home ? count : count + 1;
+      while (items.length < target) {
+        const size = Math.min(100, target - items.length);
         const batch = await api(libraryQuery(route, start + items.length, size));
         if (version !== revision) return [];
         items.push(...batch);
@@ -276,17 +283,20 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
       if (version !== revision) return;
       progress = stats;
       subjects.draw(data, stats, route);
-      if (page === "upload" && !el("upload-subject").value && route.subject && route.subject !== "none") {
-        el("upload-subject").value = route.subject;
+      if (page === "upload" && initialSubject) {
+        el("upload-subject").value = initialSubject;
+        initialSubject = "";
       }
       if (!showList) return;
-      rows = append ? rows.concat(items.filter((item) => !rows.some((r) => r.id === item.id))) : items;
-      offset = start + items.length;
+      const batch = items.slice(0, count);
+      const seen = new Set(rows.map(({ id }) => id));
+      rows = append ? rows.concat(batch.filter((item) => !seen.has(item.id))) : batch;
+      offset = start + batch.length;
       if (home || page === "stats") {
         drawProgress(stats, home);
         el("study-stats").hidden = false;
       }
-      renderList(append, items.length);
+      renderList(append, items.length > count);
     } catch (error) {
       if (version !== revision) return;
       el("study-error").hidden = false;
@@ -295,17 +305,21 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     } finally {
       if (version === revision) {
         more.disabled = false;
-        if (rows.some((item) => ["processing", "pending"].includes(item.status))) {
+        if (showList && (progress?.processing_lectures || rows.some((item) => ["processing", "pending"].includes(item.status)))) {
           pollTimer = setTimeout(refresh, 8000);
         }
       }
     }
   }
   el("reload-list").addEventListener("click", () => refresh());
+  el("upload-subject").addEventListener("change", () => { initialSubject = ""; });
   el("study-reload").addEventListener("click", () => refresh());
   more.addEventListener("click", () => refresh(true));
   document.addEventListener("visibilitychange", () => {
     if (user && !document.hidden && route.page !== "lecture") void refresh();
   });
-  return { session, lecture, tabChanged, showLecture, upload, refresh };
+  function progressSaved() {
+    if (user && Object.hasOwn(titles, route.page)) void refresh();
+  }
+  return { session, lecture, tabChanged, showLecture, upload, refresh, progressSaved };
 }

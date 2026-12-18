@@ -1,6 +1,6 @@
-import { button, node } from "./study-tools.js";
+import { attemptId, button, node } from "./study-tools.js";
 
-export function createQuiz(api, json, showTab, refreshLecture) {
+export function createQuiz(api, json, showTab, refreshLecture, progressSaved) {
   const panel = document.getElementById("view-quiz");
   let current;
 
@@ -70,7 +70,7 @@ export function createQuiz(api, json, showTab, refreshLecture) {
     }
 
     function load(generate = false) {
-      if (!generate) content.replaceChildren(button("Открыть тест ещё раз", () => load()));
+      if (!generate) content.replaceChildren(button("Открыть тест ещё раз", () => load(), "button outline small quiz-retry"));
       return run(async () => {
         const data = await api(path, generate ? { method: "POST" } : {});
         return () => {
@@ -88,7 +88,8 @@ export function createQuiz(api, json, showTab, refreshLecture) {
       notice.textContent = "";
       state.index = 0;
       state.answers = Array(state.quiz.questions.length).fill(null);
-      state.attemptId = crypto.randomUUID();
+      state.refreshHistory = null;
+      state.attemptId = attemptId();
       ask();
     }
 
@@ -139,9 +140,10 @@ export function createQuiz(api, json, showTab, refreshLecture) {
     function submit() {
       // Retry the same immutable submission if the response was lost after commit.
       const payload = { quiz_id: state.quiz.id, answers: state.answers, attempt_id: state.attemptId };
-      content.replaceChildren(button("Повторить проверку", submit, "button primary small"));
+      content.replaceChildren(button("Повторить проверку", submit, "button primary small quiz-retry"));
       return run(async () => {
         const result = await api(path + "/attempts", json(payload));
+        progressSaved();
         return () => {
           state.quiz.attempts.unshift(result);
           state.quiz.latest = result;
@@ -152,6 +154,7 @@ export function createQuiz(api, json, showTab, refreshLecture) {
     }
 
     function review(result) {
+      state.refreshHistory = () => { if (!state.busy) void load(); };
       const { attempts, latest } = state.quiz;
       const good = result.correct_count === result.total_count;
       const score = node("div", undefined, "quiz-score");
@@ -201,5 +204,5 @@ export function createQuiz(api, json, showTab, refreshLecture) {
     }
     void load();
   }
-  return { clear, show };
+  return { clear, show, refreshHistory: () => current?.refreshHistory?.() };
 }

@@ -34,6 +34,7 @@ class LectureProgress(BaseModel):
 class StudyProgress(BaseModel):
     total_lectures: int
     completed_lectures: int
+    processing_lectures: int
     duration_seconds: float
     studied_cards: int
     total_cards: int
@@ -135,6 +136,9 @@ async def study_progress(
     return StudyProgress(
         total_lectures=len(rows),
         completed_lectures=len(lectures),
+        processing_lectures=sum(
+            row.status in (LectureStatus.pending, LectureStatus.processing) for row in rows
+        ),
         duration_seconds=sum(row.duration or 0 for row in ready),
         studied_cards=sum(item.studied_cards for item in lectures),
         total_cards=sum(item.total_cards for item in lectures),

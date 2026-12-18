@@ -1,6 +1,7 @@
 /* The guest page and the study space share the header, player and result panels. */
 .signed-in main > :not(#workspace),
 .signed-in :is(.site-footer, #navigation, #menu-button, #workspace-title, #upload-form h3) { display: none; }
+.signed-in .skip-link:not(:focus) { clip-path: inset(50%); }
 .signed-in .wrap { width: min(91%, 1300px); }
 .signed-in .site-header { background: var(--surface); }
 .signed-in .header-inner { min-height: 76px; }

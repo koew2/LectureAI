@@ -89,12 +89,16 @@ let pollTimer;
 let preferredTab = "summary";
 let cardIndex = 0;
 const cabinet = createCabinet({
-  api: authorized, json, open: openLecture, clear: clearResult, lectureName, statusBadge, isTrial,
+  api: authorized, json, open: openLecture, lectureName, statusBadge, isTrial,
+  clear: () => {
+    clearResult();
+    showOtherTrials(trials, null, openLecture);
+  },
 });
 const quiz = createQuiz(authorized, json, (tab) => {
   selectTab(tab);
   byId("tab-" + tab).focus();
-}, () => { activeLecture = null; void loadLecture(); });
+}, () => { activeLecture = null; void loadLecture(); }, cabinet.progressSaved);
 
 function notice(id, message = "", isError = false) {
   const el = byId(id);
@@ -197,7 +201,7 @@ async function authorized(path, options) {
 }
 
 function updateAdminControls(isAdmin) {
-  byId("study-admin").hidden = !isAdmin;
+  byId("study-admin").hidden = byId("study-docs").hidden = !isAdmin;
   byId("open-admin").hidden = byId("api-docs-footer").hidden = !isAdmin;
   if (!isAdmin) closeAdminWindow();
 }
@@ -920,11 +924,15 @@ byId("upload-form").addEventListener("submit", async (event) => {
     const result = current
       ? await authorized("/lectures/upload", { method: "POST", body: data })
       : await request("/trials/upload", { ...browserPost, body: data });
-    if (current ? session !== current : guestRevision !== revision) return;
+    if (session !== current || (!current && guestRevision !== revision)) return;
     fileInput.value = "";
     if (current) {
       notice("upload-notice");
       subject.value = "";
+      if (byId("upload-panel").hidden) {
+        void cabinet.refresh();
+        return;
+      }
     } else {
       trials.set(result.id, Date.now());
       storeTrials(trials);
@@ -961,7 +969,8 @@ function openLecture(id, filename, scroll = true, tab = "summary") {
   byId("lecture-content").hidden = true;
   byId("lecture-title").textContent = filename || lectureName({ id });
   notice("lecture-notice", "Загружаем лекцию…");
-  if (scroll && !session) {
+  if (session) byId("lecture-title").focus({ preventScroll: true });
+  else if (scroll) {
     byId("lecture-result").scrollIntoView();
     byId("lecture-title").focus({ preventScroll: true });
   }
@@ -991,7 +1000,10 @@ function displayLecture(data) {
     byId("lecture-content").hidden = true;
     clearPlayer();
   } else if (changed || !previous?.transcription) renderResults(data);
-  else updateCardMark();
+  else {
+    updateCardMark();
+    quiz.refreshHistory();
+  }
 }
 
 async function loadLecture() {
@@ -1246,6 +1258,7 @@ function updateCardMark() {
 }
 byId("study-card").addEventListener("click", async () => {
   const lecture = activeLecture;
+  const owner = session;
   const card = lecture?.summary?.flashcards[cardIndex];
   if (!card || card.saving || isTrial() || lecture.status !== "completed") return;
   card.saving = true;
@@ -1254,12 +1267,15 @@ byId("study-card").addEventListener("click", async () => {
   try {
     const saved = await authorized(`/lectures/${lecture.id}/cards/${card.id}`,
       { ...json({ studied: !card.studied }), method: "PUT" });
-    card.studied = saved.studied;
+    if (owner !== session) return;
+    const activeCard = activeLecture?.summary?.flashcards.find((item) => item.id === saved.id);
+    if (activeCard) activeCard.studied = saved.studied;
+    cabinet.progressSaved();
   } catch (error) {
-    if (activeLecture === lecture) notice("card-notice", "Не удалось сохранить отметку. " + error.message, true);
+    if (owner === session && activeId === lecture.id) notice("card-notice", "Не удалось сохранить отметку. " + error.message, true);
   } finally {
     card.saving = false;
-    if (activeLecture === lecture) updateCardMark();
+    if (owner === session && activeId === lecture.id) updateCardMark();
   }
 });
 byId("previous-card").addEventListener("click", () => { cardIndex--; renderCard(); });

@@ -4,7 +4,7 @@
   <symbol id="wave" viewBox="0 0 24 24"><path d="M2 10v4m4-8v12m4-15v18m4-13v8m4-11v14m4-9v4"/></symbol>
   <symbol id="notes" viewBox="0 0 24 24"><path d="M5 3h14a2 2 0 0 1 2 2v10l-6 6H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm15 12h-5v5M7 8h10M7 12h6"/></symbol>
   <symbol id="cards" viewBox="0 0 24 24"><rect x="3" y="7" width="15" height="13" rx="2"/><path d="M7 4h12a2 2 0 0 1 2 2v10M7 12h7m-7 4h4"/></symbol>
-  <symbol id="test" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="17" rx="3"/><rect x="8" y="2" width="8" height="5" rx="1.5" fill="var(--surface)"/><path d="m8 14 2.5 2.5L16 11"/></symbol>
+  <symbol id="test" viewBox="0 0 24 24"><path d="M8 4H7a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3h-1"/><rect x="8" y="2" width="8" height="5" rx="1.5"/><path d="m8 14 2.5 2.5L16 11"/></symbol>
   <symbol id="stats" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16M8 16v-5m5 5V5m5 11V8"/></symbol>
   <symbol id="exit" viewBox="0 0 24 24"><path d="M11 4H5v16h6M9 12h12l-4-4m4 4-4 4"/></symbol>
   <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>

@@ -194,6 +194,7 @@ async def test_browser_member_can_reload_without_documentation_access(
     assert (await client.get("/docs")).status_code == 401
     restored = await client.post("/api/v1/auth/session", headers=headers)
     assert restored.status_code == 200 and not restored.json()["is_admin"]
+    assert restored.json()["username"] == login.json()["username"] == "Тестовый пользователь"
     access = {"Authorization": f"Bearer {restored.json()['access_token']}"}
     assert (await client.get("/api/v1/lectures", headers=access)).status_code == 200
     assert (await client.get("/api/v1/admin/events", headers=access)).status_code == 403

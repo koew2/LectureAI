@@ -86,6 +86,7 @@ async def test_empty_progress_requires_login(
     assert response.json() == {
         "total_lectures": 0,
         "completed_lectures": 0,
+        "processing_lectures": 0,
         "duration_seconds": 0,
         "studied_cards": 0,
         "total_cards": 0,
@@ -145,6 +146,7 @@ async def test_progress_counts_latest_attempt_once_and_isolates_accounts(
     assert data == {
         "total_lectures": 4,
         "completed_lectures": 3,
+        "processing_lectures": 0,
         "duration_seconds": 53.5,
         "studied_cards": 2,
         "total_cards": 5,
@@ -199,6 +201,7 @@ async def test_reprocessing_excludes_superseded_cards_and_quiz(
     assert retry.status_code == 202
     pending = (await client.get(PROGRESS, headers=auth_headers)).json()
     assert pending["total_lectures"] == 1 and pending["lectures"] == []
+    assert pending["processing_lectures"] == 1
     transcriber = Mock()
     transcriber.transcribe.return_value = Transcript("New text", 42.5, [], "en", 1.0)
     ai = Mock()
