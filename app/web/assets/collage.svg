@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="backdrop" viewBox="0 0 620 540">
+    <defs>
+      <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse" patternTransform="rotate(-9)">
+        <path d="M22 0H0V22" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".24"/>
+      </pattern>
+    </defs>
+    <path d="M59 137 401 82l-5 314-290 63Z" fill="url(#grid)"/>
+    <path d="M307 171 524 136l30 249-218 46Z" fill="url(#grid)"/>
+    <path d="M516 271c0 118-84 212-201 212S99 404 99 278C99 164 203 64 314 64c115 0 202 86 202 207" fill="currentColor" opacity=".23"/>
+    <g fill="none" stroke="currentColor" stroke-width="6.4" stroke-linecap="round">
+      <path d="M5 273v4m11-10v16m11-24v32m11-43v54m11-40v26m11-34v42m11-62v82m11-107v132m11-116v100m11-71v42m11-60v78m11-96v114m11-82v50m11-38v26m11-50v74m11-83v92m11-76v60m11-39v18"/>
+      <path d="M444 258v34m11-65v96m11-84v72m11-56v40m11-72v104m11-78v52m11-60v68m11-89v110m11-123v136m11-100v64m11-52v40m11-32v24m11-46v68m11-58v48m11-37v26m11-19v12"/>
+    </g>
+  </symbol>
+
+  <symbol id="doodles" viewBox="0 0 620 540">
+    <g fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round">
+      <path transform="translate(9 -6)" d="M567 46c-42-10-87 12-68 33 18 21 51-19 25-27-23-8-51 17-62 45m1-24c-1 6-2 17-1 25 6-6 13-9 22-13" stroke-width="3.1"/>
+      <path d="M114 57q-3 31-37 39 33 3 35 41 5-35 35-41-33-4-33-39Z" fill="#ffdb54" stroke="#1b1920" stroke-width="3.2" transform="rotate(10 114 96)"/>
+      <path d="M66 127q0 17-18 20 17 2 17 20 2-17 18-21-17-2-17-19Z" stroke-width="2.6"/>
+      <path d="M65 368c0 0 30 11 43 23m-49 14 42 3m-17 26 26-11" stroke-width="4.3"/>
+    </g>
+  </symbol>
+
+  <symbol id="arrow" viewBox="0 0 100 59">
+    <path d="M4 20C22 0 54 3 54 22c0 13-20 20-23 9C26 9 82 0 89 51m-16-9 16 11 7-19"
+          fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.7"/>
+  </symbol>
+</svg>

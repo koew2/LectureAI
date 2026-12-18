@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="LectureAI превращает аудиозаписи лекций в текст с таймкодами, конспекты и карточки для повторения.">
+  <title>LectureAI — из записи лекции в конспект</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/lectureai.svg">
+  <script src="/assets/theme.js?v=4"></script>
+  <link rel="preload" href="/assets/inter-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/styles.css?v=8">
+  <link rel="stylesheet" href="/assets/landing.css?v=8">
+  <link rel="stylesheet" href="/assets/workspace.css?v=8">
+  <link rel="stylesheet" href="/assets/player.css?v=1">
+  <link rel="stylesheet" href="/assets/demo.css?v=2">
+  <link rel="stylesheet" href="/assets/cabinet.css?v=1">
+  <link rel="stylesheet" href="/assets/quiz.css?v=1">
+  <link rel="stylesheet" href="/assets/billing.css?v=1">
+  <link rel="stylesheet" href="/assets/study-extra.css?v=1">
+  <script type="module" src="/assets/app.js?v=13"></script>
+  <script type="module" src="/assets/demo.js?v=2"></script>
+</head>
+<body id="top">
+  <a class="skip-link" href="#main">К содержанию</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#top" aria-label="LectureAI, на главную"><img class="brand-mark" src="/assets/lectureai.svg" width="15" height="25" alt=""><span>Lecture<b>AI</b></span></a>
+      <nav id="navigation" aria-label="Основная навигация">
+        <a href="#materials">Возможности</a>
+        <a href="#how">Как это работает</a>
+        <a id="pricing-link" href="#pricing" hidden>Тарифы</a>
+        <a href="#faq">Вопросы</a>
+        <button id="menu-account" type="button">Создать аккаунт</button>
+        <button id="open-admin" type="button" aria-haspopup="dialog" hidden>Админ-панель</button>
+      </nav>
+      <div class="header-actions">
+        <button type="button" class="button small theme-toggle" data-theme-toggle
+                aria-label="Тёмная тема" aria-pressed="false" title="Включить тёмную тему" hidden>
+          <span class="theme-icon" aria-hidden="true"></span>
+        </button>
+        <button type="button" id="account" class="button small">Войти</button>
+        <button type="button" id="header-register" class="button small solid" aria-haspopup="dialog">Создать аккаунт</button>
+        <a id="header-library" class="button small primary" href="#study/upload" hidden><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#plus"/></svg>Загрузить<span>лекцию</span></a>
+        <button type="button" id="menu-button" class="button small" aria-controls="navigation"
+                aria-expanded="false" aria-label="Меню"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#menu"/></svg><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#cross"/></svg></button>
+      </div>
+    </div>
+    <p id="session-notice" class="wrap notice" role="status" hidden></p>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <div class="hero-label"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#stars"/></svg>ИИ-помощник для учёбы</div>
+        <h1 id="hero-title">Из лекции<br>в <span>конспект</span></h1>
+        <p class="lede">Загрузи запись лекции, а ИИ подготовит конспект, расшифровку с таймкодами и карточки для повторения.</p>
+        <div class="hero-actions">
+          <a class="button primary" id="start-lecture" href="#workspace" aria-describedby="audio-formats">
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#upload"/></svg><span>Попробовать бесплатно</span>
+          </a>
+          <button type="button" class="button outline" data-demo="summary" aria-haspopup="dialog">
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#play"/></svg>Посмотреть пример
+          </button>
+          <small id="audio-formats"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#check"/></svg><span>Первые 5 минут без регистрации и карты</span></small>
+        </div>
+      </div>
+      <div class="collage" aria-hidden="true">
+        <svg class="soundwave"><use href="/assets/collage.svg#backdrop"/></svg>
+        <img class="hero-art" src="/assets/apollo.webp" width="1254" height="1254" fetchpriority="high" alt="">
+        <svg class="scribbles"><use href="/assets/collage.svg#doodles"/></svg>
+        <svg class="smile"><use href="/assets/stickers.svg#smile"/></svg>
+      </div>
+    </section>
+
+    <section class="section wrap" id="materials" aria-labelledby="materials-title">
+      <h2 id="materials-title">Что ты получишь<svg aria-hidden="true"><use href="/assets/collage.svg#arrow"/></svg></h2>
+      <div class="materials-grid">
+        <button type="button" class="material" id="material-summary" data-result-view="summary" data-demo="summary">
+          <svg class="sticker" aria-hidden="true"><use href="/assets/stickers.svg#summary"/></svg>
+          <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-up-right"/></svg>
+          <span class="material-title">Конспект</span>
+          <span class="material-text">Краткий разбор по темам и ключевые мысли лекции.</span>
+        </button>
+        <button type="button" class="material" id="material-transcript" data-result-view="transcript" data-demo="transcript">
+          <svg class="sticker" aria-hidden="true"><use href="/assets/stickers.svg#transcript"/></svg>
+          <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-up-right"/></svg>
+          <span class="material-title">Расшифровка</span>
+          <span class="material-text">Полный текст с таймкодами и субтитры для скачивания.</span>
+        </button>
+        <button type="button" class="material" id="material-cards" data-result-view="cards" data-demo="cards">
+          <svg class="sticker" aria-hidden="true"><use href="/assets/stickers.svg#cards"/></svg>
+          <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-up-right"/></svg>
+          <span class="material-title">Карточки</span>
+          <span class="material-text">Вопросы и ответы, чтобы проверить себя перед зачётом.</span>
+        </button>
+        <button type="button" class="material" id="material-chat" data-result-view="chat" data-demo="chat">
+          <svg class="sticker" aria-hidden="true"><use href="/assets/stickers.svg#chat"/></svg>
+          <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-up-right"/></svg>
+          <span class="material-title">AI-тьютор</span>
+          <span class="material-text">Задай вопрос по лекции и разбери сложное на примерах.</span>
+        </button>
+      </div>
+    </section>
+
+    <section class="section wrap" id="how" aria-labelledby="how-title">
+      <h2 id="how-title">Как это работает</h2>
+      <ol class="steps">
+        <li>
+          <h3>Загрузи запись</h3>
+          <p>Выбери аудиофайл на телефоне или компьютере. Можешь указать язык или доверить выбор LectureAI.</p>
+        </li>
+        <li>
+          <h3>Открой конспект</h3>
+          <p>Сверь ключевые мысли с записью, скачай PDF или Word. После входа можно сохранить пробу в библиотеке.</p>
+        </li>
+        <li>
+          <h3>Проверь себя</h3>
+          <p>Ответь на вопросы из карточек. Если что-то осталось непонятным, попроси тьютора объяснить проще.</p>
+        </li>
+      </ol>
+      <button type="button" class="text-link" data-demo="cards" aria-haspopup="dialog">
+        Попробовать карточки <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-right"/></svg>
+      </button>
+    </section>
+
+    <section class="section wrap" id="pricing" aria-labelledby="pricing-title" hidden>
+      <div class="billing-row">
+        <h2 id="pricing-title">Тарифы</h2>
+        <p class="billing-hint"></p>
+      </div>
+      <div id="pricing-list"></div>
+    </section>
+
+    <section class="section wrap" id="faq" aria-labelledby="faq-title">
+      <h2 id="faq-title">Частые вопросы</h2>
+      <div class="questions">
+        <details>
+          <summary>Можно попробовать без регистрации?</summary>
+          <p>Да. Загрузи свою запись или <button type="button" data-demo="summary" aria-haspopup="dialog">выбери пример лекции</button>. Без регистрации и карты обработаем первые 5 минут или всю запись, если она короче. Проба доступна до 24 часов, пока открыта вкладка. Чтобы сохранить результат в библиотеке или обработать длинную лекцию целиком, войди в аккаунт.</p>
+        </details>
+        <details>
+          <summary>Какие записи подойдут?</summary>
+          <p>Загружай аудио в формате MP3, WAV, M4A или OGG. <span id="format-limits"></span>Чем лучше слышно голос лектора, тем точнее будет текст.</p>
+        </details>
+        <details>
+          <summary>Что делать, если язык определился неверно?</summary>
+          <p>Открой запись в библиотеке, нажми «Изменить язык записи», выбери нужный язык и запусти распознавание заново. Загружать файл ещё раз не нужно.</p>
+        </details>
+        <details>
+          <summary>Как скачать конспект и расшифровку?</summary>
+          <p>Во вкладке «Конспект» выбери PDF для чтения или Word для редактирования. Во вкладке «Расшифровка» можно скачать текст, а при наличии таймкодов ещё и текст с отметками времени или субтитры WebVTT.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="section wrap workspace" id="workspace" aria-labelledby="workspace-title">
+      <nav id="study-menu" aria-label="Личный кабинет" hidden>
+        <button id="study-toggle" type="button" aria-expanded="false" aria-controls="study-links">
+          <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#menu"/></svg>
+          <span id="study-current">Главная</span>
+          <svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#down"/></svg>
+        </button>
+        <div id="study-links">
+          <a href="#study/home"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#home"/></svg>Главная</a>
+          <a href="#study/subjects"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#folder"/></svg>Мои предметы</a>
+          <a href="#study/lectures"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#wave"/></svg>Лекции</a>
+          <a href="#study/notes"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#notes"/></svg>Конспекты</a>
+          <a href="#study/cards"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#cards"/></svg>Карточки</a>
+          <a href="#study/tests"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#test"/></svg>Тесты</a>
+          <a href="#study/exams"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#exam"/></svg>Экзамены</a>
+          <a href="#study/stats"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#stats"/></svg>Статистика</a>
+          <a id="billing-link" href="#study/billing" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20M6 15h4"/></svg>Тариф и баланс</a>
+          <a href="#study/referrals" id="referral-link" hidden><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#gift"/></svg>Приглашения</a>
+          <a href="#study/telegram"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#send"/></svg>Telegram</a>
+          <button type="button" id="study-admin" hidden>Админ-панель</button>
+          <a id="study-docs" href="/docs" hidden>Документация API</a>
+          <button type="button" id="study-logout"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#exit"/></svg>Выйти</button>
+        </div>
+      </nav>
+      <h2 id="workspace-title">Попробуй на своей записи</h2>
+      <div id="study-panel">
+        <div id="study-heading" hidden>
+          <h1 id="study-title" tabindex="-1"></h1>
+          <a id="back-library" class="text-link" href="#study/lectures" hidden><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#back"/></svg><span>К лекциям</span></a>
+          <a id="billing-shortcut" class="text-link" href="#study/billing" title="Открыть тариф и баланс" hidden></a>
+        </div>
+        <div id="pending-trial" class="action-row" hidden>
+          <span>Несохранённые пробы в этой вкладке</span>
+          <div class="action-row" id="other-trials"></div>
+        </div>
+        <div id="study-error" role="alert" hidden><span></span> <button type="button" class="text-link" id="study-reload">Повторить</button></div>
+        <div id="study-extra" hidden></div>
+        <div id="billing-page" hidden>
+          <div class="billing-row">
+            <p class="billing-hint"></p>
+            <button type="button" class="text-link" id="billing-reload">Обновить баланс</button>
+          </div>
+          <p class="notice error" id="billing-status" role="status"></p>
+          <section id="billing-balance" aria-label="Остаток по тарифу"></section>
+          <a class="text-link" id="billing-invite" href="#study/referrals" hidden>Пригласить одногруппника</a>
+          <section id="billing-waiting" hidden>
+            <h2>Ждут подтверждения</h2>
+            <ul id="billing-pending"></ul>
+          </section>
+          <h2>Тарифы</h2>
+          <div id="billing-plans"></div>
+          <h2>История операций</h2>
+          <ol id="billing-history"></ol>
+        </div>
+        <div id="study-stats" hidden>
+          <dl id="study-metrics"></dl>
+          <div id="study-progress">
+            <div class="progress-data">
+              <h2 id="progress-title">Твой прогресс</h2>
+              <p id="progress-intro"></p>
+              <div id="progress-tracks"></div>
+              <a class="button small outline" id="progress-action" href="#study/stats">Статистика</a>
+            </div>
+            <img src="/assets/study-desk.svg" width="320" height="210" alt="">
+          </div>
+          <p id="score-help" hidden>Каждая лекция учитывается один раз. В средний балл входит последняя попытка по каждому тесту. Прогресс относится к текущим версиям материалов.</p>
+        </div>
+        <div class="workspace-grid">
+          <div class="panel" id="upload-panel">
+            <form id="upload-form">
+              <h3>Новая лекция</h3>
+              <a class="text-link" id="billing-resume" href="#study/billing" hidden>Вернуться к неподтверждённым операциям</a>
+              <div class="upload-area" id="drop-zone">
+                <label for="audio-file"><span>Выбрать аудиофайл</span><span>Выбрать другой файл</span></label>
+                <input id="audio-file" type="file" name="file" accept=".mp3,.wav,.m4a,.ogg,audio/ogg" required aria-describedby="audio-hint upload-limits">
+                <small id="audio-hint">MP3, WAV, M4A или OGG. Можно перетащить файл сюда.</small>
+                <small id="upload-limits"></small>
+              </div>
+              <div id="preview-range" hidden>
+                <p id="preview-caption" role="status"></p>
+                <progress id="preview-bar" max="300" value="0" aria-labelledby="preview-caption"></progress>
+              </div>
+              <div id="upload-subject-field" hidden>
+                <label for="upload-subject">Предмет</label>
+                <div class="subject-picker">
+                  <select id="upload-subject" name="subject_id"><option value="">Без предмета</option></select>
+                  <button class="button outline small" type="button" id="add-upload-subject">Создать</button>
+                </div>
+              </div>
+              <label for="upload-language">Язык записи</label>
+              <select id="upload-language" name="language">
+                <option value="auto">Определить автоматически</option>
+                <option value="ru">Русский</option>
+                <option value="en">Английский</option>
+              </select>
+              <small id="ai-disclosure">Фрагменты расшифровки передаются ИИ для конспекта, карточек и ответов на вопросы.</small>
+              <button class="button primary" type="submit" id="submit-upload">Обработать бесплатно</button>
+              <p id="upload-notice" class="notice" role="status" hidden></p>
+            </form>
+          </div>
+          <aside id="guest-panel" aria-labelledby="preview-title">
+            <h3 id="preview-title">Первые 5 минут бесплатно</h3>
+            <p>Если запись короче, обработаем её целиком. Карта и регистрация не нужны.</p>
+            <p>Сверь текст с аудио, проверь себя по карточкам и скачай конспект в PDF или Word.</p>
+            <p>Проба доступна до 24 часов, пока открыта вкладка. Сохрани её в библиотеке, чтобы вернуться позже.</p>
+            <button type="button" class="button outline small" id="workspace-login" aria-haspopup="dialog">Войти для полной обработки</button>
+          </aside>
+          <div class="panel" id="library-panel" hidden>
+            <div class="panel-heading">
+              <h3 id="library-title">Последние лекции</h3>
+              <a class="text-link" id="all-lectures" href="#study/lectures">Все лекции</a>
+              <button type="button" id="reload-list" class="button outline small"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#refresh"/></svg>Обновить</button>
+            </div>
+            <div id="library-filters">
+              <input type="search" id="lecture-search" maxlength="255" aria-label="Поиск по названию" placeholder="Поиск по названию">
+              <select id="subject-filter" aria-label="Фильтр по предмету"></select>
+            </div>
+            <p id="library-notice" class="notice" role="status" hidden></p>
+            <ul id="lecture-list" aria-label="Список лекций" class="lecture-list"></ul>
+            <button type="button" id="more-lectures" class="button outline small" hidden>Показать ещё</button>
+            <a class="text-link" id="empty-action" href="#study/upload" hidden>Загрузить лекцию</a>
+          </div>
+        </div>
+        <section id="subject-panel" aria-label="Мои предметы" hidden>
+          <div class="panel-heading">
+            <h3 id="subjects-title">Мои предметы</h3>
+            <a class="text-link" id="all-subjects" href="#study/subjects">Все предметы</a>
+            <button type="button" id="new-subject" class="text-link"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#plus"/></svg>Создать предмет</button>
+          </div>
+          <p id="subjects-hint">Создай предмет, чтобы собирать лекции по одной дисциплине вместе.</p>
+          <ul id="subject-list"></ul>
+        </section>
+        <section class="panel result" id="lecture-result" aria-labelledby="lecture-title" hidden>
+          <div class="panel-heading"><h3 id="lecture-title" tabindex="-1"></h3><button type="button" class="button outline small" id="refresh-lecture"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#refresh"/></svg>Обновить статус</button></div>
+          <button type="button" id="lecture-subject" class="text-link" hidden><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#folder"/></svg><span></span><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#down"/></svg></button>
+          <p id="lecture-notice" class="notice" role="status"></p>
+          <a id="billing-lecture" class="text-link" href="#study/billing"></a>
+          <div id="trial-actions" hidden>
+            <p id="trial-info"></p>
+            <div class="action-row">
+              <button type="button" class="button primary small" id="save-trial">Сохранить в библиотеке</button>
+              <button type="button" class="button outline small" id="login-trial">Уже есть аккаунт? Войти</button>
+              <button type="button" class="button outline small" id="full-recording">Обработать целиком</button>
+            </div>
+            <p id="trial-notice" class="notice" role="status" hidden></p>
+          </div>
+          <div id="lecture-actions" hidden>
+            <p class="muted" id="language-info" hidden></p>
+            <div id="review-preview" hidden>
+              <h4>Проверь первые фразы</h4>
+              <p id="review-sample"></p>
+            </div>
+            <div class="action-row">
+              <button type="button" class="button primary small" id="retry-lecture" hidden>Повторить обработку</button>
+              <button type="button" class="button primary small" id="confirm-language" hidden>Язык верный. Создать конспект</button>
+            </div>
+            <details id="language-picker">
+              <summary>Изменить язык записи</summary>
+              <form id="language-form">
+                <label for="retry-language">Язык записи</label>
+                <div class="action-row">
+                  <select id="retry-language" required></select>
+                  <button type="submit" class="button outline small">Распознать заново</button>
+                </div>
+                <small>После распознавания новый текст заменит прежний. Конспект и карточки обновятся, когда будут готовы. Повторно загружать аудио не нужно.</small>
+              </form>
+            </details>
+          </div>
+          <p id="retry-notice" class="notice" role="status" hidden></p>
+          <div id="lecture-content" hidden>
+            <div id="lecture-player"></div>
+            <p class="notice" id="previous-notes" hidden>Конспект и карточки относятся к предыдущей версии расшифровки.</p>
+            <div class="result-tabs" role="tablist" aria-label="Материалы лекции">
+              <button type="button" role="tab" id="tab-summary" aria-selected="true" aria-controls="view-summary" data-tab="summary">Конспект</button>
+              <button type="button" role="tab" id="tab-transcript" aria-selected="false" aria-controls="view-transcript" data-tab="transcript" tabindex="-1">Расшифровка</button>
+              <button type="button" role="tab" id="tab-cards" aria-selected="false" aria-controls="view-cards" data-tab="cards" tabindex="-1">Карточки</button>
+              <button type="button" role="tab" id="tab-quiz" aria-selected="false" aria-controls="view-quiz" data-tab="quiz" tabindex="-1" hidden>Тест</button>
+              <button type="button" role="tab" id="tab-chat" aria-selected="false" aria-controls="view-chat" data-tab="chat" tabindex="-1">AI-тьютор</button>
+            </div>
+            <div id="view-summary" role="tabpanel" aria-labelledby="tab-summary">
+              <div id="summary-exports" hidden>
+                <span>Скачать конспект</span>
+                <button type="button" class="button outline small" id="download-pdf"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg>PDF</button>
+                <button type="button" class="button outline small" id="download-docx"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg>Word (.docx)</button>
+                <span id="export-notice" role="status" hidden></span>
+              </div>
+              <article id="summary-content" class="prose"></article>
+              <h4 id="key-points-title">Ключевые мысли</h4><ul id="key-points"></ul>
+            </div>
+            <div id="view-transcript" role="tabpanel" aria-labelledby="tab-transcript" hidden>
+              <div class="action-row">
+                <button type="button" class="button outline small" id="download-transcript"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg>Скачать текст</button>
+                <button type="button" class="button outline small" id="download-timestamps"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg>Текст с таймкодами</button>
+                <button type="button" class="button outline small" id="download-vtt"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg>Субтитры VTT</button>
+              </div>
+              <div id="transcript-content" class="transcript"></div>
+            </div>
+            <div id="view-cards" role="tabpanel" aria-labelledby="tab-cards" hidden>
+              <div class="flashcard"><p id="card-count" class="muted"></p><h4 id="card-question" aria-live="polite"></h4><button type="button" class="button outline small" id="reveal-card" aria-controls="card-answer" aria-expanded="false">Показать ответ</button><p id="card-answer" hidden></p></div>
+              <div class="card-controls"><button type="button" class="button outline small" id="previous-card">← Назад</button><button type="button" class="button primary small" id="study-card" hidden>Отметить изученной</button><button type="button" class="button outline small" id="next-card">Далее →</button></div>
+              <p id="card-notice" class="notice" role="status" hidden></p>
+            </div>
+            <div id="view-quiz" role="tabpanel" aria-labelledby="tab-quiz" hidden></div>
+            <div id="view-chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
+              <p class="muted" id="chat-hint">Каждый вопрос тьютор разбирает отдельно. Укажи тему в самом вопросе.</p>
+              <a id="billing-chat" class="text-link" href="#study/billing"></a>
+              <div id="chat-log" role="log" aria-label="Диалог с тьютором"></div>
+              <form id="chat-form"><label for="question">Вопрос по лекции</label><textarea id="question" rows="3" maxlength="4000" required placeholder="Например, объясни основную идею лекции"></textarea><button class="button primary" id="chat-submit" type="submit"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#send"/></svg>Отправить вопрос</button></form>
+              <p id="chat-notice" class="notice" role="status" hidden></p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-grid">
+        <a class="brand" href="#top" aria-label="LectureAI, наверх"><img class="brand-mark" src="/assets/lectureai.svg" width="15" height="25" alt=""><span>Lecture<b>AI</b></span></a>
+        <div class="footer-links">
+          <a href="#materials">Возможности</a>
+          <a href="#how">Как это работает</a>
+          <a href="#faq">Вопросы</a>
+          <a href="#workspace">Мои лекции</a>
+          <a id="api-docs-footer" href="/docs" hidden>Документация API <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-up-right"/></svg></a>
+        </div>
+        <div class="footer-links">
+          <a href="https://t.me/koew2" target="_blank" rel="noopener">Telegram <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-up-right"/></svg></a>
+          <a href="https://vk.ru/koew6" target="_blank" rel="noopener">ВКонтакте <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-up-right"/></svg></a>
+        </div>
+      </div>
+      <div class="footer-bottom"><span>CDA</span><a href="#top">Наверх ↑</a></div>
+    </div>
+  </footer>
+
+  <dialog id="billing-dialog" aria-labelledby="billing-title" aria-describedby="billing-test">
+    <div class="dialog-inner">
+      <button type="button" id="billing-close" class="close" aria-label="Закрыть">×</button>
+      <h2 id="billing-title" tabindex="-1"></h2>
+      <p class="billing-hint" id="billing-test"></p>
+      <div id="billing-body"></div>
+      <p class="notice" id="billing-notice" role="status"></p>
+    </div>
+  </dialog>
+
+  <dialog id="subject-dialog" aria-labelledby="subject-dialog-title">
+    <div class="dialog-inner">
+      <button type="button" class="close" id="subject-close" aria-label="Закрыть">×</button>
+      <h2 id="subject-dialog-title">Новый предмет</h2>
+      <form id="subject-form">
+        <p id="move-name" hidden></p>
+        <label for="subject-name">Название предмета</label>
+        <input id="subject-name" maxlength="80" placeholder="Например, физика" required autocomplete="off">
+        <label for="move-to">Куда перенести лекцию</label>
+        <select id="move-to"></select>
+        <button type="button" id="create-on-move" class="text-link">Создать предмет</button>
+        <p class="notice" id="subject-notice" role="alert" hidden></p>
+        <button class="button primary" type="submit" id="subject-submit">Создать</button>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog id="auth-dialog" aria-labelledby="auth-title">
+    <div class="dialog-inner">
+      <button type="button" class="close" id="close-auth" aria-label="Закрыть">×</button>
+      <h2 id="auth-title">Войти</h2>
+      <form id="auth-form" method="post">
+        <div id="invitation" hidden>
+          <span id="invitation-hint"></span>
+          <button type="button" class="text-link" id="ignore-invitation">Без приглашения</button>
+        </div>
+        <p id="auth-hint">Войди, чтобы сохранить материалы в библиотеке и обрабатывать записи целиком.</p>
+        <div id="username-field" hidden>
+          <label for="username">Имя пользователя</label>
+          <input id="username" name="username" autocomplete="nickname" maxlength="80" disabled required>
+        </div>
+        <label for="email">Электронная почта</label><input id="email" type="email" name="email" autocomplete="email" maxlength="320" required>
+        <label for="password">Пароль</label>
+        <div class="password-input"><input id="password" type="password" name="password" autocomplete="current-password" maxlength="128" required aria-describedby="password-hint"><button type="button" data-password="password" class="button outline small" aria-controls="password">Показать<span class="sr-only"> пароль</span></button></div>
+        <small id="password-hint" hidden>Минимум 10 символов.</small>
+        <div id="confirmation-field" hidden>
+          <label for="password-confirmation">Подтверждение пароля</label>
+          <div class="password-input"><input id="password-confirmation" type="password" autocomplete="new-password" minlength="10" maxlength="128" disabled required><button type="button" data-password="password-confirmation" class="button outline small" aria-controls="password-confirmation">Показать<span class="sr-only"> подтверждение пароля</span></button></div>
+        </div>
+        <p id="auth-notice" class="notice" role="status" hidden></p>
+        <button class="button primary" id="auth-submit" type="submit">Войти</button>
+        <button type="button" id="resume-code" class="text-link" hidden>У меня уже есть код</button>
+      </form>
+      <form id="verify-form" hidden>
+        <p id="code-destination"></p>
+        <label for="email-code">Код из письма</label>
+        <input id="email-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        <p id="verify-notice" class="notice" role="status" hidden></p>
+        <button class="button primary" type="submit">Подтвердить почту</button>
+        <button type="button" class="text-link" id="resend-code">Отправить код ещё раз</button>
+      </form>
+      <button type="button" class="text-link" id="switch-auth">Создать аккаунт</button>
+    </div>
+  </dialog>
+  <dialog id="demo-dialog" aria-labelledby="demo-title"></dialog>
+  <dialog id="admin-dialog" aria-label="Админ-панель">
+    <button type="button" id="close-admin" class="button outline small">Закрыть админ-панель</button>
+  </dialog>
+  <noscript>Включи JavaScript, чтобы загружать лекции и просматривать результаты.</noscript>
+</body>
+</html>
