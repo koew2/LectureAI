@@ -52,9 +52,6 @@
   .hero-actions .button { padding-inline: .62rem; gap: .38rem; font-size: clamp(.85rem, 1.55vw, .96rem); }
   .hero-actions .button .icon { width: 1.05rem; }
 }
-@media (min-width: 761px) and (max-width: 880px) {
-  .hero-actions .button .icon { display: none; }
-}
 @media (max-width: 490px) {
   .hero-actions { width: 100%; grid-template-columns: 1fr; }
   .hero-actions .button { font-size: .96rem; }
@@ -604,7 +601,6 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  #workspace .result-tabs:has(#tab-chat[hidden]) #tab-cards { grid-column: 1 / -1; }
   #workspace .result-tabs.transcript-only { grid-template-columns: 1fr; }
   #workspace .lecture-row {
     display: grid;

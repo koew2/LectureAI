@@ -38,7 +38,6 @@ const eventNames = {
   upload_rejected: "Загрузка отклонена",
   upload_failed: "Ошибка сохранения загрузки",
   lecture_uploaded: "Лекция загружена",
-  trial_saved: "Проба сохранена в библиотеке",
   queue_failed: "Ошибка при передаче задания в очередь",
   queue_timeout: "Истекло время ожидания обработки",
   lecture_requeued: "Лекция повторно поставлена в очередь",
@@ -47,6 +46,7 @@ const eventNames = {
   lecture_failed: "Ошибка обработки лекции",
   lecture_completed: "Лекция обработана",
   chat_failed: "Ошибка AI-тьютора",
+  quiz_failed: "Ошибка создания теста",
   lecture_mail_failed: "Не удалось отправить результат на почту",
 };
 let activeView = "processing";

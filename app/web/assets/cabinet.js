@@ -96,7 +96,6 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     const title = home && user.username ? "Привет, " + user.username + "!" : pages[page] || "Лекция";
     document.title = (pages[page] || "Лекция") + " — LectureAI";
     el("study-title").textContent = title;
-    el("study-title").hidden = !el("back-library").hidden && detail;
     el("back-library").hidden = !detail;
     el("study-title").hidden = detail;
     el("study-current").textContent = pages[page] || "Лекция";

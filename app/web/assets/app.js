@@ -1,10 +1,11 @@
 import { canExportVtt, clock, exportText, fillLanguages, languageName, limitText } from "./lecture-tools.js";
 import { clearPlayer, mountPlayer } from "./player.js?v=1";
+import { createCabinet } from "./cabinet.js";
+import { createQuiz } from "./quiz.js";
 import { readTrials, storeTrials, showOtherTrials, setUploadMode, showFileDuration, showTrialActions } from "./trial-ui.js?v=1";
 
 const byId = (id) => document.getElementById(id);
 const apiRoot = "/api/v1";
-const pageSize = 30;
 const states = {
   pending: "В очереди", processing: "Обрабатывается", needs_review: "Проверь язык",
   completed: "Готово", failed: "Ошибка",
@@ -76,10 +77,6 @@ let adminWindow = null;
 let adminRequestId = null;
 let refreshInFlight = null;
 let loggingOut = false;
-let lectures = [];
-let libraryRequest = 0;
-let libraryOffset = 0;
-let hasMore = false;
 let activeId = null;
 let activeLecture = null;
 const trials = readTrials();
@@ -89,9 +86,15 @@ let authIntent = null;
 let trialExpiryTimer;
 let detailRequest = 0;
 let pollTimer;
-let libraryTimer;
 let preferredTab = "summary";
 let cardIndex = 0;
+const cabinet = createCabinet({
+  api: authorized, json, open: openLecture, clear: clearResult, lectureName, statusBadge, isTrial,
+});
+const quiz = createQuiz(authorized, json, (tab) => {
+  selectTab(tab);
+  byId("tab-" + tab).focus();
+}, () => { activeLecture = null; void loadLecture(); });
 
 function notice(id, message = "", isError = false) {
   const el = byId(id);
@@ -194,6 +197,7 @@ async function authorized(path, options) {
 }
 
 function updateAdminControls(isAdmin) {
+  byId("study-admin").hidden = !isAdmin;
   byId("open-admin").hidden = byId("api-docs-footer").hidden = !isAdmin;
   if (!isAdmin) closeAdminWindow();
 }
@@ -213,9 +217,6 @@ function setSession(value, restoreTrial = true) {
   byId("header-library").hidden = !value;
   byId("menu-account").textContent = value ? "Выйти" : "Создать аккаунт";
   byId("menu-account").hidden = logoutPending;
-  lectures = [];
-  libraryOffset = 0;
-  hasMore = false;
   clearResult();
   chatByLecture.clear();
   notice("library-notice");
@@ -224,13 +225,19 @@ function setSession(value, restoreTrial = true) {
   byId("chat-form").reset();
   updateChatControls();
   notice("upload-notice");
-  renderLibrary();
-  if (value) void loadLibrary();
-  if (restoreTrial && isTrial(resume) && !logoutPending) openLecture(resume, null, false);
+  const resumeTrial = restoreTrial && isTrial(resume) && !logoutPending &&
+    (!value || !location.hash.startsWith("#study/") || location.hash.includes(resume));
+  cabinet.session(value, resumeTrial);
+  if (resumeTrial) openLecture(resume, null, false);
   else showOtherTrials(trials, activeId, openLecture);
 }
 
 function clearResult() {
+  quiz.clear();
+  detailRequest++;
+  byId("refresh-lecture").disabled = false;
+  notice("card-notice");
+  byId("study-card").hidden = true;
   activeId = null;
   activeLecture = null;
   clearPlayer();
@@ -349,8 +356,7 @@ async function login(email, secret) {
     prepareFullUpload(selection);
     return;
   }
-  goToSection("workspace");
-  fileInput.focus({ preventScroll: true });
+  if (!isTrial()) byId("study-title").focus({ preventScroll: true });
 }
 
 function showAuth(create = false, intent = null) {
@@ -516,7 +522,8 @@ window.addEventListener("message", async (event) => {
 
 byId("workspace-login").addEventListener("click", () => showAuth(false, "upload"));
 document.addEventListener("start-trial", () => {
-  goToSection("workspace");
+  if (session) cabinet.upload();
+  else goToSection("workspace");
   fileInput.focus({ preventScroll: true });
 });
 byId("switch-auth").addEventListener("click", () => {
@@ -650,8 +657,8 @@ async function loadOptions() {
     byId("upload-limits").textContent = limitText(options);
     byId("format-limits").textContent = limitText(options) + " ";
     byId("ai-disclosure").textContent = options.local_ai
-      ? "Конспект, карточки и ответы создаёт ИИ."
-      : "Для конспекта, карточек и ответов на вопросы фрагменты расшифровки передаются внешнему ИИ.";
+      ? "Конспект, карточки, тесты и ответы создаёт ИИ."
+      : "Для конспекта, карточек, тестов и ответов на вопросы фрагменты расшифровки передаются внешнему ИИ.";
     if (activeLecture) {
       const picker = byId("retry-language");
       if (picker.options.length) {
@@ -712,7 +719,10 @@ function forgetTrial(id) {
 function trialUnavailable(id) {
   forgetTrial(id);
   if (originalFile?.id === id) originalFile = null;
-  if (activeId === id) clearResult();
+  if (activeId === id) {
+    clearResult();
+    if (session) cabinet.upload();
+  }
   notice("upload-notice", "Проба больше недоступна в этой вкладке. Загрузи запись снова или открой сохранённую лекцию в библиотеке.", true);
 }
 
@@ -730,7 +740,7 @@ async function claimTrial(id = activeId) {
     await authorized(`/trials/${id}/claim`, browserPost);
     if (session !== current || !isTrial(id)) return;
     forgetTrial(id);
-    void loadLibrary();
+    void cabinet.refresh();
     notice("upload-notice", "Проба сохранена в библиотеке.");
     if (!activeId || id === activeId) {
       openLecture(id, originalFile?.id === id ? originalFile.file.name : null);
@@ -739,7 +749,7 @@ async function claimTrial(id = activeId) {
   } catch (error) {
     if (session !== current || !isTrial(id)) return;
     if (error.status === 404) {
-      void loadLibrary();
+      void cabinet.refresh();
       return trialUnavailable(id);
     }
     if (!activeId) openLecture(id);
@@ -761,7 +771,7 @@ function prepareFullUpload(selection = null) {
     fileInput.files = transfer.files;
     byId("upload-language").value = selected.language;
   } else fileInput.value = "";
-  goToSection("workspace");
+  cabinet.upload();
   (selected ? byId("submit-upload") : fileInput).focus({ preventScroll: true });
   notice("upload-notice", selected
     ? "Исходная запись выбрана. Нажми «Начать обработку», чтобы добавить полную лекцию отдельно."
@@ -823,8 +833,7 @@ async function retryLecture(action) {
       getChat(id).question = draft;
     }
     if (activeId !== id) {
-      updateLibraryStatus(queued);
-      scheduleLibraryPoll();
+      void cabinet.refresh();
       return;
     }
     cardIndex = 0;
@@ -869,96 +878,6 @@ function statusBadge(lecture) {
   return element("span", lecture.stalled ? "Задержка" : states[lecture.status], `status ${lecture.status}`);
 }
 
-function updateLibraryStatus(data) {
-  const index = lectures.findIndex((item) => item.id === data.id);
-  if (index < 0) return;
-  const item = lectures[index];
-  if (item.status === data.status && item.stalled === !!data.stalled) return;
-  item.status = data.status;
-  item.stalled = !!data.stalled;
-  // Keep the focused button and the list's scroll position during automatic updates.
-  byId("lecture-list").children[index].querySelector(".status").replaceWith(statusBadge(item));
-}
-
-function scheduleLibraryPoll() {
-  clearTimeout(libraryTimer);
-  if (!session || !lectures.some((item) => item.id !== activeId && isProcessing(item))) return;
-  libraryTimer = setTimeout(pollOtherLectures, 8000);
-}
-
-async function pollOtherLectures() {
-  const run = libraryRequest;
-  const current = session;
-  const pending = new Set();
-  const offsets = new Set();
-  lectures.forEach((item, index) => {
-    if (item.id === activeId || !isProcessing(item)) return;
-    pending.add(item.id);
-    offsets.add(index - index % pageSize);
-  });
-  try {
-    for (const offset of offsets) {
-      const items = await authorized(`/lectures?offset=${offset}&limit=${pageSize}`);
-      if (run !== libraryRequest || current !== session) return;
-      for (const item of items) {
-        if (item.id !== activeId && pending.has(item.id)) updateLibraryStatus(item);
-      }
-    }
-  } catch {
-    // A background refresh must not replace the visible library with a network error.
-  } finally {
-    if (run === libraryRequest && current === session) scheduleLibraryPoll();
-  }
-}
-
-function renderLibrary() {
-  const list = byId("lecture-list");
-  list.replaceChildren();
-  for (const lecture of lectures) {
-    const row = element("button", undefined, "lecture-row");
-    row.type = "button";
-    if (lecture.id === activeId) row.setAttribute("aria-current", "true");
-    const title = element("span");
-    const date = new Date(lecture.created_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" });
-    title.append(element("strong", lectureName(lecture)), element("small", lecture.original_duration > 300 ? "Первые 5 мин · " + date : date));
-    row.append(title, statusBadge(lecture));
-    row.addEventListener("click", () => openLecture(lecture.id));
-    const item = element("li");
-    item.append(row);
-    list.append(item);
-  }
-  byId("more-lectures").hidden = !hasMore;
-  scheduleLibraryPoll();
-}
-
-async function loadLibrary(append = false) {
-  const current = session;
-  const run = ++libraryRequest;
-  const controls = [byId("reload-list"), byId("more-lectures")];
-  controls.forEach((control) => { control.disabled = true; });
-  notice("library-notice", "Загружаем список…");
-  try {
-    const offset = append ? libraryOffset : 0;
-    const items = await authorized(`/lectures?offset=${offset}&limit=${pageSize}`);
-    if (session !== current || run !== libraryRequest) return;
-    lectures = append ? lectures.concat(items.filter((item) => !lectures.some(({ id }) => id === item.id))) : items;
-    libraryOffset = offset + items.length;
-    hasMore = items.length === pageSize;
-    renderLibrary();
-    notice("library-notice", lectures.length ? "" : "Здесь появятся загруженные лекции.");
-  } catch (error) {
-    if (session === current && run === libraryRequest) {
-      notice("library-notice", error.message, true);
-      scheduleLibraryPoll();
-    }
-  } finally {
-    if (run === libraryRequest) controls.forEach((control) => { control.disabled = false; });
-  }
-}
-
-byId("reload-list").addEventListener("click", () => loadLibrary());
-byId("more-lectures").addEventListener("click", () => loadLibrary(true));
-
 const dropZone = byId("drop-zone");
 dropZone.addEventListener("dragover", (event) => { event.preventDefault(); dropZone.classList.add("is-dragging"); });
 dropZone.addEventListener("dragleave", () => dropZone.classList.remove("is-dragging"));
@@ -990,9 +909,12 @@ byId("upload-form").addEventListener("submit", async (event) => {
   }
   const data = new FormData();
   data.set("language", byId("upload-language").value);
+  const subject = byId("upload-subject");
+  if (current && subject.value) data.set("subject_id", subject.value);
   data.set("file", file);
   const submit = event.currentTarget.querySelector('button[type="submit"]');
   submit.disabled = fileInput.disabled = byId("upload-language").disabled = true;
+  subject.disabled = byId("add-upload-subject").disabled = true;
   notice("upload-notice", "Отправляем запись…");
   try {
     const result = current
@@ -1001,8 +923,8 @@ byId("upload-form").addEventListener("submit", async (event) => {
     if (current ? session !== current : guestRevision !== revision) return;
     fileInput.value = "";
     if (current) {
-      notice("upload-notice", "Запись добавлена в библиотеку. О результате обработки сообщим по почте.");
-      void loadLibrary();
+      notice("upload-notice");
+      subject.value = "";
     } else {
       trials.set(result.id, Date.now());
       storeTrials(trials);
@@ -1021,12 +943,15 @@ byId("upload-form").addEventListener("submit", async (event) => {
     notice("upload-notice", message || error.message, true);
   } finally {
     submit.disabled = fileInput.disabled = byId("upload-language").disabled = false;
+    subject.disabled = byId("add-upload-subject").disabled = false;
   }
 });
 
-function openLecture(id, filename, scroll = true) {
+function openLecture(id, filename, scroll = true, tab = "summary") {
   clearResult();
   activeId = id;
+  preferredTab = tab;
+  cabinet.lecture(id, tab);
   showOtherTrials(trials, id, openLecture);
   cardIndex = 0;
   byId("chat-form").reset();
@@ -1034,10 +959,9 @@ function openLecture(id, filename, scroll = true) {
   notice("chat-notice");
   byId("lecture-result").hidden = false;
   byId("lecture-content").hidden = true;
-  byId("lecture-title").textContent = filename || lectureName(lectures.find((item) => item.id === id) || { id });
+  byId("lecture-title").textContent = filename || lectureName({ id });
   notice("lecture-notice", "Загружаем лекцию…");
-  renderLibrary();
-  if (scroll) {
+  if (scroll && !session) {
     byId("lecture-result").scrollIntoView();
     byId("lecture-title").focus({ preventScroll: true });
   }
@@ -1051,7 +975,7 @@ function isProcessing(lecture) {
 function displayLecture(data) {
   const previous = activeLecture;
   activeLecture = data;
-  updateLibraryStatus(data);
+  cabinet.showLecture(data);
   byId("lecture-title").textContent = lectureName(data);
   notice("lecture-notice", statusText(data), data.status === "failed");
   showTrialActions(data, !!session);
@@ -1062,10 +986,12 @@ function displayLecture(data) {
   }
   renderLectureActions(data);
   const changed = !previous || previous.status !== data.status || previous.updated_at !== data.updated_at;
+  if (changed) quiz.clear();
   if (!data.transcription) {
     byId("lecture-content").hidden = true;
     clearPlayer();
   } else if (changed || !previous?.transcription) renderResults(data);
+  else updateCardMark();
 }
 
 async function loadLecture() {
@@ -1135,6 +1061,8 @@ byId("refresh-lecture").addEventListener("click", loadLecture);
 
 function selectTab(name, remember = true) {
   if (remember) preferredTab = name;
+  if (remember) cabinet.tabChanged(name);
+  if (name === "quiz" && activeLecture?.status === "completed" && !isTrial()) quiz.show(activeLecture);
   for (const button of tabs) {
     const selected = button.dataset.tab === name;
     button.tabIndex = selected ? 0 : -1;
@@ -1207,7 +1135,8 @@ function renderResults(lecture) {
   byId("summary-exports").hidden = !ready;
   tabList.classList.toggle("transcript-only", !summary);
   for (const tab of tabs) {
-    tab.hidden = tab.dataset.tab === "chat" ? (!ready || isTrial(lecture.id)) : !summary && tab.dataset.tab !== "transcript";
+    tab.hidden = ["chat", "quiz"].includes(tab.dataset.tab)
+      ? (!ready || isTrial(lecture.id)) : !summary && tab.dataset.tab !== "transcript";
   }
   if (summary) {
     renderMarkdown(byId("summary-content"), summary.structured_markdown);
@@ -1292,6 +1221,8 @@ function renderCard() {
   reveal.setAttribute("aria-expanded", "false");
   byId("previous-card").disabled = cardIndex === 0;
   byId("next-card").disabled = cardIndex + 1 >= cards.length;
+  notice("card-notice");
+  updateCardMark();
 }
 byId("reveal-card").addEventListener("click", () => {
   const answer = byId("card-answer");
@@ -1299,6 +1230,37 @@ byId("reveal-card").addEventListener("click", () => {
   const reveal = byId("reveal-card");
   reveal.textContent = answer.hidden ? "Показать ответ" : "Скрыть ответ";
   reveal.setAttribute("aria-expanded", String(!answer.hidden));
+  updateCardMark();
+});
+function updateCardMark() {
+  const cards = activeLecture?.summary?.flashcards || [];
+  const card = cards[cardIndex];
+  const mark = byId("study-card");
+  mark.hidden = !card || isTrial() || activeLecture?.status !== "completed";
+  if (mark.hidden) return;
+  mark.disabled = !!card.saving || (!card.studied && byId("card-answer").hidden);
+  mark.setAttribute("aria-pressed", String(card.studied));
+  mark.textContent = card.studied ? "Изучена · отменить" : "Отметить изученной";
+  mark.title = mark.disabled ? "Сначала посмотри ответ" : "";
+  byId("card-count").textContent = `Карточка ${cardIndex + 1} из ${cards.length} · Изучено ${cards.filter((item) => item.studied).length}`;
+}
+byId("study-card").addEventListener("click", async () => {
+  const lecture = activeLecture;
+  const card = lecture?.summary?.flashcards[cardIndex];
+  if (!card || card.saving || isTrial() || lecture.status !== "completed") return;
+  card.saving = true;
+  updateCardMark();
+  notice("card-notice");
+  try {
+    const saved = await authorized(`/lectures/${lecture.id}/cards/${card.id}`,
+      { ...json({ studied: !card.studied }), method: "PUT" });
+    card.studied = saved.studied;
+  } catch (error) {
+    if (activeLecture === lecture) notice("card-notice", "Не удалось сохранить отметку. " + error.message, true);
+  } finally {
+    card.saving = false;
+    if (activeLecture === lecture) updateCardMark();
+  }
 });
 byId("previous-card").addEventListener("click", () => { cardIndex--; renderCard(); });
 byId("next-card").addEventListener("click", () => { cardIndex++; renderCard(); });
