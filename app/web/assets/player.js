@@ -45,7 +45,7 @@ function reveal(control) {
   }
 }
 
-export function mountPlayer(lecture, audioUrl, showTranscript) {
+export function mountPlayer(lecture, audioUrl, showTranscript, startTime) {
   const host = byId("lecture-player");
   // Completion of the summary can refresh the text while the user is listening.
   // Keep the same media element in place, but bind it to the new transcript rows.
@@ -160,4 +160,19 @@ export function mountPlayer(lecture, audioUrl, showTranscript) {
     }
   }, { signal });
   if (!audio.paused || audio.currentTime > 0) sync();
+  if (startTime != null) {
+    // Only jump to an actual cue. Missing or changed recordings must not silently start at zero.
+    const index = parts.findIndex((part) => part.start === startTime);
+    const jump = () => {
+      if (!stamps[index] || !canSeek(parts[index], audio.duration)) {
+        message.textContent = "Этот фрагмент недоступен. Проверь актуальную расшифровку.";
+        message.hidden = false;
+        return;
+      }
+      reveal(stamps[index]);
+      void playFrom(index);
+    };
+    if (audio.readyState >= 1) jump();
+    else audio.addEventListener("loadedmetadata", jump, { signal, once: true });
+  }
 }

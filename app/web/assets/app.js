@@ -465,7 +465,7 @@ async function restoreSession() {
     logoutPending = false;
     if (pair && authDialog.open) authDialog.close();
     const destination = location.hash;
-    const privateLink = ["lecture", "exams", "telegram"].includes(studyRoute(destination).page);
+    const privateLink = ["lecture", "exams", "telegram", "smart"].includes(studyRoute(destination).page);
     setSession(pair ? timedAccess(pair) : null, !privateLink);
     if (!pair && !authDialog.open) {
       if (privateLink) {
@@ -1002,11 +1002,11 @@ byId("upload-form").addEventListener("submit", async (event) => {
   }
 });
 
-function openLecture(id, filename, scroll = true, tab = "summary") {
+function openLecture(id, filename, scroll = true, tab = "summary", time) {
   clearResult();
   activeId = id;
   preferredTab = tab;
-  cabinet.lecture(id, tab);
+  cabinet.lecture(id, tab, time);
   showOtherTrials(trials, id, openLecture);
   cardIndex = 0;
   byId("chat-form").reset();
@@ -1225,7 +1225,9 @@ function renderResults(lecture) {
   const available = !byId(`tab-${preferredTab}`).hidden;
   selectTab(available ? preferredTab : "transcript", available);
   byId("lecture-content").hidden = false;
-  mountPlayer(lecture, apiRoot + resultPath(lecture.id) + "/audio", () => selectTab("transcript"));
+  const route = studyRoute(location.hash);
+  mountPlayer(lecture, apiRoot + resultPath(lecture.id) + "/audio", () => selectTab("transcript"),
+    route.id === lecture.id ? route.time : undefined);
 }
 
 async function downloadSummary(format) {

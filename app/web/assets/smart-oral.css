@@ -1,0 +1,39 @@
+/* Oral practice uses the same palette and field layout as exam collections. */
+.oral-limit { color: var(--muted); font-size: .94rem; }
+.oral-form, .oral-listen { min-width: 0; }
+.oral-form h3, .oral-report h3 { margin: 0 0 .45rem; }
+.oral-form .button.oral-recording { background: var(--failure-ink); color: var(--surface); }
+.oral-clock { font-variant-numeric: tabular-nums; color: var(--accent-ink); font-weight: 630; }
+.oral-listen {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .65rem 1rem;
+  padding: 1rem;
+  border-radius: 1rem;
+  margin-bottom: 1rem;
+  background: var(--wash);
+}
+.oral-listen small { grid-column: 1 / -1; }
+.oral-listen audio { width: 100%; max-width: 100%; min-width: 0; }
+.oral-grade {
+  font-size: 1.4rem;
+  font-weight: 670;
+  background: var(--accent-surface);
+  color: var(--accent-ink);
+  padding: .3rem .9rem;
+  border-radius: .85rem;
+}
+.oral-moment {
+  display: flex;
+  gap: .7rem;
+  align-items: baseline;
+  padding: .85rem 0;
+  border-top: 1px solid var(--rule);
+}
+.oral-moment strong { color: var(--accent-ink); font-variant-numeric: tabular-nums; }
+.oral-moment:hover span { text-decoration: underline; }
+@media (max-width: 680px) {
+  .oral-listen { grid-template-columns: minmax(0, 1fr); padding: .7rem; }
+  .oral-moment, .oral-form .extra-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+}

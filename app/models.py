@@ -254,4 +254,8 @@ from app import billing_models as billing_models  # noqa: E402
 from app import checkout_models as checkout_models  # noqa: E402
 from app import exam_models as exam_models  # noqa: E402
 from app import referral_models as referral_models  # noqa: E402
+from app import smart_oral_models as smart_oral_models  # noqa: E402
+from app import smart_plan_models as smart_plan_models  # noqa: E402
+from app import smart_review_models as smart_review_models  # noqa: E402
+from app import smart_tutor_models as smart_tutor_models  # noqa: E402
 from app import telegram_models as telegram_models  # noqa: E402

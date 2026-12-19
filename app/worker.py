@@ -25,6 +25,7 @@ PRIORITY_SEPARATOR = ":"
 # Configuration is loaded lazily so importing routes does not connect to Redis or PostgreSQL.
 celery_app = Celery("eduflow")
 celery_app.conf.update(
+    imports=("app.smart_oral_tasks",),
     task_serializer="json",
     accept_content=["json"],
     result_serializer="json",

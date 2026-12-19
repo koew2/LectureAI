@@ -161,7 +161,7 @@ export function createBilling({ request, api, json, showAuth, openLecture }) {
     const pending = personal && account.payments.some((p) => p.status === "pending");
     const current = personal && account.plan;
     const allExtras = catalog.plans.every((plan) => plan.extras);
-    list.append(node("p", "Все тарифы включают расшифровку, конспект и карточки" +
+    list.append(node("p", "Все тарифы включают расшифровку, конспект и карточки с интервальным повторением" +
       (allExtras ? ", а также тесты и экспорт в PDF и Word." : ".")));
     for (const plan of catalog.plans) {
       const { id, price, questions, priority, extras } = plan;
@@ -173,6 +173,11 @@ export function createBilling({ request, api, json, showAuth, openLecture }) {
       if (!allExtras && extras) labels.push("PDF, Word и тесты");
       if (priority) labels.push("Приоритет в очереди");
       if (plan.exams) labels.push("Подготовка к экзамену");
+      if (plan.course_tutor) labels.push("Тьютор по предмету");
+      if (plan.personal_plan) labels.push("Персональный план");
+      if (plan.oral_limit === null) labels.push("Устный экзамен без ограничений");
+      else if (plan.oral_limit) labels.push("Устный экзамен · попыток " + plan.oral_limit +
+        (id === "free" ? " за всё время" : " в месяц"));
       features.append(node("strong", durationLabel(plan.minutes * 60) + " аудио"),
         node("small", "Вопросов в день — " + questions));
       for (const feature of labels) features.append(node("small", feature));

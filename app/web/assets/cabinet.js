@@ -3,6 +3,7 @@ import { drawProgress } from "./progress.js";
 import { subjectManager } from "./subjects.js";
 import { showExams } from "./exams.js";
 import { showConnections } from "./connections.js";
+import { showSmart, smartHash } from "./smart.js";
 
 const el = (id) => document.getElementById(id);
 const titles = {
@@ -108,7 +109,7 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     el("study-title").hidden = detail;
     el("study-current").textContent = pages[page] || "Лекция";
     for (const link of links.querySelectorAll("a")) {
-      const match = link.hash === (detail ? back.split("?")[0] : "#study/" + page);
+      const match = link.hash === "#study/" + (detail ? studyRoute(back).page : page);
       if (match) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     }
@@ -120,6 +121,7 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     el("library-title").textContent = titles[page] || "";
     el("library-filters").hidden = el("reload-list").hidden = home;
     el("all-lectures").hidden = !home;
+    el("review-today").hidden = page !== "cards";
     search.value = next.q || "";
     el("study-error").hidden = empty.hidden = more.hidden = true;
     list.replaceChildren();
@@ -134,9 +136,9 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     }
     window.scrollTo({ top: 0, behavior: "instant" });
     if (!detail) el("study-title").focus({ preventScroll: true });
-    if (["exams", "referrals", "telegram"].includes(page)) {
+    if (["exams", "referrals", "telegram", "smart"].includes(page)) {
       extra.hidden = false;
-      const mount = page === "exams" ? showExams : showConnections;
+      const mount = page === "smart" ? showSmart : page === "exams" ? showExams : showConnections;
       stopExtra = mount(extra, { api, json, route, lectureName, renderMarkdown, refreshBalance });
       return;
     }
@@ -147,7 +149,7 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     if (!user) return;
     const next = studyRoute(location.hash);
     if (next.page === "lecture") {
-      open(next.id, null, false, next.tab);
+      open(next.id, null, false, next.tab, next.time);
       return;
     }
     clear();
@@ -156,19 +158,22 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
   }
   window.addEventListener("hashchange", navigate);
 
-  function lecture(id, tab) {
+  function lecture(id, tab, time) {
     if (!user) return;
     const saved = history.state?.studyList;
     if (history.state?.owner === user.user_id && typeof saved === "string" &&
-        saved.startsWith("#study/") && Object.hasOwn(titles, studyRoute(saved).page)) back = saved;
+        saved.startsWith("#study/") && (Object.hasOwn(titles, studyRoute(saved).page) ||
+        studyRoute(saved).page === "smart")) back = saved;
+    else if (route.page === "smart") back = smartHash(route);
     else if (Object.hasOwn(titles, route.page)) back = filteredHash();
     else if (route.page === "upload") back = "#study/lectures";
     el("back-library").href = back;
     const from = studyRoute(back).page;
     el("back-library").querySelector("span").textContent = ({
       home: "На главную", notes: "К конспектам", tests: "К тестам", cards: "К карточкам", stats: "К статистике",
+      smart: "К обучению",
     })[from] || "К лекциям";
-    const hash = "#study/lecture/" + id + "/" + tab;
+    const hash = "#study/lecture/" + id + "/" + tab + (time == null ? "" : "?t=" + time);
     const state = { studyList: back, owner: user.user_id };
     if (location.hash !== hash) history.pushState(state, "", hash);
     else history.replaceState(state, "", hash);

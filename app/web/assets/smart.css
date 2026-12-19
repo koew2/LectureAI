@@ -1,0 +1,91 @@
+/* Cabinet navigation and transcript references share the player palette. */
+@media (min-width: 881px) {
+  #study-links { max-height: calc(100dvh - 3.2rem); overflow-y: auto; }
+}
+.smart-nav {
+  display: flex;
+  gap: clamp(.5rem, 2.4vw, 2.3rem);
+  margin: -.25rem 0 1.65rem;
+  border-bottom: 1px solid var(--rule);
+}
+.smart-nav a {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 3.2rem;
+  padding: .6rem .2rem;
+  margin-bottom: -1px;
+  color: var(--muted);
+  font-weight: 580;
+  letter-spacing: -.025em;
+  line-height: 1.2;
+  border-bottom: 3px solid transparent;
+}
+.smart-nav a:hover, .smart-nav [aria-current] { color: var(--accent-ink); }
+.smart-nav [aria-current] { border-bottom-color: var(--accent); }
+#study-extra .smart-nav .icon { width: 1.25rem; height: 1.25rem; color: inherit; }
+.tutor-form > small, .tutor-compose > small { display: block; max-width: 72ch; }
+.tutor-heading { margin: 0 0 1rem; }
+.tutor-heading h2 { flex: 1 1 20rem; }
+.tutor-selection { margin: 0 0 1rem; }
+.tutor-selection summary { color: var(--accent-ink); cursor: pointer; font-weight: 575; }
+.tutor-selection ul { max-height: 12rem; overflow-y: auto; }
+.tutor-compose { margin-top: 1rem; }
+.tutor-compose textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 5.2rem;
+  font-size: 1rem;
+  margin-block: .45rem;
+}
+.tutor-compose > small { margin-top: .9rem; }
+.tutor-suggestions { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+.tutor-suggestions button { min-height: 2rem; }
+.tutor-log {
+  position: relative;
+  max-height: min(60dvh, 39rem);
+  padding-inline-end: .6rem;
+  overflow-y: auto;
+  scrollbar-color: var(--outline) transparent;
+}
+.tutor-turn { padding: .65rem .12rem 1.1rem; }
+.tutor-turn h3 {
+  width: fit-content;
+  max-width: min(88%, 65ch);
+  font-size: 1.025rem;
+  line-height: 1.46;
+  font-weight: 570;
+  background: var(--accent-surface);
+  border-radius: 1.15rem 1.15rem .25rem 1.15rem;
+  margin: 0 0 1rem auto;
+  white-space: pre-line;
+  padding: .85rem 1.1rem;
+}
+.tutor-answer { max-width: 72ch; }
+#study-extra .tutor-answer p { color: var(--ink); }
+.tutor-turn > strong { display: block; color: var(--muted); font-size: .9rem; margin-bottom: .35rem; }
+.tutor-source {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  padding: .7rem .15rem;
+  gap: .9rem;
+  max-width: 72ch;
+  border-top: 1px solid var(--rule);
+  font-size: .94rem;
+}
+.tutor-source > span { font-variant-numeric: tabular-nums; color: var(--accent-ink); font-weight: 670; }
+.tutor-source b { display: block; font-weight: 600; }
+.tutor-source:hover b { color: var(--accent-ink); text-decoration: underline; }
+.tutor-source div > span { color: var(--muted); display: block; }
+@media (max-width: 710px) {
+  .smart-nav { display: grid; grid-template-columns: repeat(2, 1fr); gap: .4rem; border: 0; margin-bottom: 1.2rem; }
+  .smart-nav a { min-height: 2.85rem; border: 0; padding: .45rem .7rem; font-size: .92rem; border-radius: .75rem; }
+  .smart-nav [aria-current] { background: var(--accent-surface); }
+  .tutor-compose .button { width: 100%; }
+  .tutor-suggestions button { font-size: .86rem; }
+}
+@media (max-width: 405px) {
+  .smart-nav a { font-size: .86rem; gap: .35rem; padding-inline: .35rem; }
+  #study-extra .smart-nav .icon { width: 1.04rem; height: 1.04rem; }
+}

@@ -21,6 +21,7 @@ from app.services.checkout import (
     utc,
 )
 from app.services.rate_limit import get_rate_limiter
+from app.services.smart_access import oral_limit, tier_meets
 
 
 def _private(response: Response) -> None:
@@ -106,6 +107,9 @@ async def catalog(settings: SettingsDep) -> dict[str, Any]:
                 "questions": questions,
                 "priority": name == "pro",
                 "exams": plan_allows_exams(settings, name),
+                "oral_limit": oral_limit(settings, name),
+                "course_tutor": tier_meets(name, settings.smart_tutor_min_plan),
+                "personal_plan": tier_meets(name, settings.smart_plan_min_plan),
                 "extras": True,
             }
             for name, (price, minutes, questions) in prices(settings).items()

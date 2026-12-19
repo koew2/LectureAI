@@ -1,7 +1,7 @@
 export const pages = {
   home: "Главная", subjects: "Мои предметы", lectures: "Лекции", notes: "Конспекты",
   cards: "Карточки", tests: "Тесты", stats: "Статистика", upload: "Новая лекция",
-  billing: "Тариф и баланс",
+  billing: "Тариф и баланс", smart: "Умное обучение",
   exams: "Подготовиться к экзамену", referrals: "Пригласи одногруппника", telegram: "Telegram",
 };
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -11,8 +11,16 @@ export function studyRoute(hash) {
   const [route, params] = hash.split("?");
   const [root, page, id, tab] = route.split("/");
   if (root !== "#study") return { page: "home" };
+  if (page === "smart") {
+    const section = ["oral", "plan", "tutor"].includes(id) ? id : "review";
+    return section !== "review" && uuid.test(tab) ? { page, section, id: tab } : { page, section };
+  }
   if (page === "lecture" && uuid.test(id)) {
     const valid = ["summary", "transcript", "cards", "quiz", "chat"];
+    const stamp = new URLSearchParams(params).get("t");
+    if (tab === "transcript" && /^\d{1,8}(?:\.\d+)?$/.test(stamp)) {
+      return { page, id, tab, time: Number(stamp) };
+    }
     return { page, id, tab: valid.includes(tab) ? tab : "summary" };
   }
   if (!Object.hasOwn(pages, page)) return { page: "home" };

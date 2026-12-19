@@ -17,7 +17,11 @@
   <link rel="stylesheet" href="/assets/quiz.css?v=1">
   <link rel="stylesheet" href="/assets/billing.css?v=1">
   <link rel="stylesheet" href="/assets/study-extra.css?v=1">
-  <script type="module" src="/assets/app.js?v=13"></script>
+  <link rel="stylesheet" href="/assets/smart.css?v=1">
+  <link rel="stylesheet" href="/assets/smart-oral.css?v=1">
+  <link rel="stylesheet" href="/assets/smart-review.css?v=1">
+  <link rel="stylesheet" href="/assets/smart-plan.css?v=1">
+  <script type="module" src="/assets/app.js?v=14"></script>
   <script type="module" src="/assets/demo.js?v=2"></script>
 </head>
 <body id="top">
@@ -168,6 +172,7 @@
           <a href="#study/cards"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#cards"/></svg>Карточки</a>
           <a href="#study/tests"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#test"/></svg>Тесты</a>
           <a href="#study/exams"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#exam"/></svg>Экзамены</a>
+          <a href="#study/smart"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#learn"/></svg>Умное обучение</a>
           <a href="#study/stats"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#stats"/></svg>Статистика</a>
           <a id="billing-link" href="#study/billing" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20M6 15h4"/></svg>Тариф и баланс</a>
           <a href="#study/referrals" id="referral-link" hidden><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#gift"/></svg>Приглашения</a>
@@ -263,6 +268,7 @@
           <div class="panel" id="library-panel" hidden>
             <div class="panel-heading">
               <h3 id="library-title">Последние лекции</h3>
+              <a class="text-link" id="review-today" href="#study/smart/review" hidden>Повторить сегодня</a>
               <a class="text-link" id="all-lectures" href="#study/lectures">Все лекции</a>
               <button type="button" id="reload-list" class="button outline small"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#refresh"/></svg>Обновить</button>
             </div>

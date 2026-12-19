@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 
 import httpx
 from redis.asyncio import Redis
@@ -11,6 +12,7 @@ from telegram.error import Conflict, InvalidToken, RetryAfter, TelegramError
 from app.core.config import Settings, get_settings
 from app.db import create_session_factory
 from app.services.rate_limit import RateLimiter, RedisCounterStore
+from app.services.smart_review_reminders import notify_reviews
 from app.services.telegram import TelegramService
 from app.services.telegram_link import enabled
 
@@ -64,6 +66,15 @@ async def watch_results(service: TelegramService) -> None:
         await asyncio.sleep(5)
 
 
+async def watch_reviews(service: TelegramService) -> None:
+    while True:
+        try:
+            await notify_reviews(service, datetime.now(UTC))
+        except Exception as exc:
+            logger.warning("Review reminder check failed (%s)", type(exc).__name__)
+        await asyncio.sleep(30)
+
+
 async def run(settings: Settings) -> None:
     token = settings.bot_token.get_secret_value().strip()
     if not token or not enabled(settings):
@@ -84,6 +95,7 @@ async def run(settings: Settings) -> None:
                 async with asyncio.TaskGroup() as group:
                     group.create_task(poll(service))
                     group.create_task(watch_results(service))
+                    group.create_task(watch_reviews(service))
         finally:
             await factory.kw["bind"].dispose()
 

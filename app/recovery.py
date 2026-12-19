@@ -20,6 +20,7 @@ from app.models import AudioFile, LectureProcessingResult, LectureStatus
 from app.services.checkout import finish_lecture, reconcile_payments
 from app.services.event_log import add_event
 from app.services.mail import notify_lecture_owner
+from app.services.smart_oral_jobs import expire_oral_jobs
 from app.services.trials import expire_trials
 from app.worker import (
     PRIORITY_SEPARATOR,
@@ -307,6 +308,10 @@ async def _watch_queue(factory: async_sessionmaker[AsyncSession], settings: Sett
             await expire_trials(factory, settings)
         except Exception as exc:
             logger.warning("Guest expiry failed (%s)", type(exc).__name__)
+        try:
+            await expire_oral_jobs(factory)
+        except Exception as exc:
+            logger.warning("Oral answer expiry failed (%s)", type(exc).__name__)
         try:
             checked_at = datetime.now(UTC)
             async with factory() as session:

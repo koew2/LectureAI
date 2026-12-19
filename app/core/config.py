@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     billing_single_price: int = Field(default=49, ge=1, le=100000)
     billing_single_max_minutes: int = Field(default=90, ge=1, le=1440)
     exam_min_plan: Literal["pro", "student", "free"] = "pro"
+    smart_tutor_min_plan: Literal["pro", "student", "free"] = "student"
+    smart_plan_min_plan: Literal["pro", "student", "free"] = "pro"
+    smart_oral_free_limit: int | None = Field(default=1, ge=0)
+    smart_oral_student_limit: int | None = Field(default=5, ge=0)
+    smart_oral_pro_limit: int | None = Field(default=None, ge=0)
     referral_bonus_minutes: int = Field(default=60, ge=1, le=100000)
     referral_count_trial: bool = True
     telegram_bot_username: str = Field(default="", pattern=r"^([a-zA-Z0-9_]{5,32})?$")

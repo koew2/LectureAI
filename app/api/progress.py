@@ -4,10 +4,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, StrictBool
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import and_, func, select
 
 from app.api.deps import CurrentUser, SessionDep
 from app.models import AudioFile, Flashcard, LectureStatus, Quiz, QuizAttempt, Summary
+from app.services.smart_review import manual_mark
 
 router = APIRouter(tags=["Progress"])
 
@@ -60,14 +61,12 @@ async def set_studied(
     if status != LectureStatus.completed:
         raise HTTPException(409, "Lecture processing is not completed")
     summary = select(Summary.id).where(Summary.file_id == file_id).scalar_subquery()
-    changed = await session.scalar(
-        update(Flashcard)
-        .where(Flashcard.id == card_id, Flashcard.summary_id == summary)
-        .values(studied=body.studied)
-        .returning(Flashcard.id)
+    card = await session.scalar(
+        select(Flashcard).where(Flashcard.id == card_id, Flashcard.summary_id == summary)
     )
-    if changed is None:
+    if card is None:
         raise HTTPException(404, "Flashcard not found")
+    await manual_mark(session, user.id, card, body.studied)
     await session.commit()
     return CardProgress(id=card_id, studied=body.studied)
 
