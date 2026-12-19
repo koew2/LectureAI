@@ -66,7 +66,7 @@ def payload(version: int = 0) -> dict:
 def answer(instruction: str, content: str, **kwargs: object) -> str:
     prompt = json.loads(content)
     item = prompt["excerpts"][0]
-    return json.dumps({"answer": ANSWER, "sources": [{"index": 1, "quote": item["text"]}]})
+    return json.dumps({"answer": ANSWER, "sources": [item["index"]]})
 
 
 @pytest.fixture
@@ -163,11 +163,11 @@ async def test_failures_without_sources_are_free_and_old_transcripts_use_text(
     for fake in [
         AIUnavailable(),
         "{}",
-        '{"answer":"fake","sources":[{"index":9,"quote":"unknown"}]}',
+        '{"answer":"fake","sources":[9]}',
         '{"answer":"fake","sources":[{"index":1,"quote":"invented quote"}]}',
-        '{"answer":"00:12","sources":[{"index":1,"quote":"Вращение"}]}',
+        '{"answer":"00:12","sources":[1]}',
     ]:
-        ai.side_effect = [fake]
+        ai.side_effect = [fake, fake]
         result = await client.post(path + "/ask", headers=auth_headers, json=body)
         assert result.status_code == 503
     ai.side_effect = ['{"answer":"unsupported","sources":[]}']
@@ -181,6 +181,30 @@ async def test_failures_without_sources_are_free_and_old_transcripts_use_text(
     async with factory() as session:
         states = (await session.scalars(select(SandboxQuestion.state))).all()
         assert states.count("charged") == 1 and states.count("released") == 6
+
+
+async def test_internal_indices_get_one_retry_under_same_reservation(
+    client: AsyncClient, auth_headers: dict, settings: Settings, factory: Factory, ai: AsyncMock
+) -> None:
+    data = await seed(factory, settings)
+    path = await create(
+        client, auth_headers, {"scope": "subject", "subject_id": data["subject_id"]}
+    )
+    replies = ["В фрагменте индекс 6 сказано, что " + ANSWER, ANSWER]
+
+    def completion(instruction: str, content: str, **kwargs: object) -> str:
+        raw = json.loads(answer(instruction, content))
+        raw["answer"] = replies.pop(0)
+        raw["sources"] = [1, 1]
+        return json.dumps(raw)
+
+    ai.side_effect = completion
+    result = await client.post(path + "/ask", headers=auth_headers, json=payload())
+    assert result.status_code == 200 and result.json()["answer"] == ANSWER
+    assert [s["quote"] for s in result.json()["sources"]] == [FACT]
+    assert ai.await_count == 2
+    async with factory() as session:
+        assert (await session.scalars(select(SandboxQuestion.state))).all() == ["charged"]
 
 
 async def test_tutor_rechecks_sources_after_model_call_and_preserves_credit(

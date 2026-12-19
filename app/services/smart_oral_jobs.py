@@ -17,7 +17,15 @@ from app.core.config import Settings
 from app.services.ai import AIUnavailable
 from app.services.event_log import add_event
 from app.services.exam_jobs import SourcesChanged, selected_summaries
-from app.services.smart_oral import Examiner, Grade, StoredGrade, allowance, evidence, lock_student
+from app.services.smart_oral import (
+    Examiner,
+    Grade,
+    InsufficientEvidence,
+    StoredGrade,
+    allowance,
+    evidence,
+    lock_student,
+)
 from app.services.transcription import SAMPLE_RATE, FasterWhisperTranscriber, InvalidAudio
 from app.smart_oral_models import SmartOralExam
 
@@ -109,6 +117,8 @@ def _message(exc: Exception) -> str:
         return OUTDATED
     if isinstance(exc, InvalidAudio):
         return "Не удалось разобрать речь. Проверь длительность и запиши ответ ещё раз."
+    if isinstance(exc, InsufficientEvidence):
+        return "В лекции недостаточно данных для оценки. Попытка не списана. Выбери другой билет."
     if isinstance(exc, AIUnavailable):
         return "ИИ не смог проверить ответ. Расшифровка сохранена, повтори проверку."
     return "Не удалось обработать ответ. Попробуй ещё раз."

@@ -179,6 +179,7 @@ async def test_retry_uses_saved_text_and_rejects_made_up_sources(
         AIUnavailable("sensitive"),
         json.dumps(FOLLOWUP),
         json.dumps({**MARK, "sources": [42]}),
+        json.dumps({**MARK, "sources": [42]}),
         json.dumps(MARK),
     ]
     url = await _create(client, auth_headers, ticket)
@@ -192,8 +193,41 @@ async def test_retry_uses_saved_text_and_rejects_made_up_sources(
         again = await client.post(url + f"/retry/{step}", headers=auth_headers)
         assert again.status_code == 202
         await _run(publish, factory, settings)
-    assert speech.call_count == 2 and ai.await_count == 4
+    assert speech.call_count == 2 and ai.await_count == 5
     assert (await client.get(url, headers=auth_headers)).json()["feedback"] == MARK
+
+
+async def test_invalid_followup_is_retried_and_missing_evidence_never_spends_attempt(
+    client: AsyncClient,
+    auth_headers: dict,
+    factory: Factory,
+    settings: Settings,
+    ticket: dict,
+    publish: Mock,
+    speech: Mock,
+    ai: AsyncMock,
+) -> None:
+    ai.side_effect = [
+        json.dumps({"question": "Повторите фрагмент 9 в 03:15?"}),
+        json.dumps(FOLLOWUP),
+        json.dumps({**MARK, "grade": 0, "sources": []}),
+        json.dumps({**MARK, "covered": "По источнику 8 всё верно."}),
+        json.dumps({**MARK, "covered": "Верно определён год (соответствует источнику 2)."}),
+    ]
+    path = await _create(client, auth_headers, ticket)
+    for step in (1, 2):
+        response = await client.post(f"{path}/answer/{step}", files=AUDIO, headers=auth_headers)
+        assert response.status_code == 202
+        await _run(publish, factory, settings)
+        current = (await client.get(path, headers=auth_headers)).json()
+        assert current["followup"] == FOLLOWUP["question"]
+        assert current["quota"]["used"] == 0 and current["feedback"] is None
+    assert "недостаточно данных" in current["error_message"]
+    assert (await client.post(path + "/retry/2", headers=auth_headers)).status_code == 202
+    await _run(publish, factory, settings)
+    done = (await client.get(path, headers=auth_headers)).json()
+    assert done["feedback"] == MARK and done["quota"]["used"] == 1
+    assert ai.await_count == 5 and speech.call_count == 2
 
 
 async def test_bad_audio_queue_loss_and_expiry_are_recoverable(

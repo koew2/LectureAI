@@ -16,6 +16,14 @@ export function sourceURL(source) {
   return route + (source.start == null ? "" : "?t=" + source.start);
 }
 
+export function tutorTitle(title) {
+  const chars = Array.from(title.trim().replace(/\s+/gu, " "));
+  if (chars.length <= 64) return chars.join("");
+  const preview = chars.slice(0, 64).join("");
+  const boundary = preview.lastIndexOf(" ");
+  return (boundary >= 42 ? preview.slice(0, boundary) : preview).replace(/[.,·!? ]+$/u, "") + "…";
+}
+
 function problem(err) {
   return ({
     402: "Вопросы на сегодня закончились. Лимит обновится в полночь по UTC.",
@@ -182,7 +190,7 @@ function library(root, data, subjects, options, active) {
       const row = link("", base + "/" + item.id, "exam-item");
       const caption = node("div");
       const date = new Date(item.updated_at).toLocaleString("ru-RU", { dateStyle: "medium", timeStyle: "short" });
-      caption.append(node("strong", item.title), node("small", date));
+      caption.append(node("strong", tutorTitle(item.title)), node("small", date));
       row.append(icon("talk"), caption, node("span", item.version ? "Продолжить" : "Открыть", "text-link"));
       rows.append(row);
     }
@@ -213,7 +221,7 @@ function renderTurn(turn, renderMarkdown) {
 
 function conversation(root, data, { api, json, renderMarkdown, refreshBalance }, active, reload) {
   const heading = node("div", undefined, "extra-row tutor-heading");
-  heading.append(node("h2", data.thread.title), link("Все диалоги", base));
+  heading.append(node("h2", tutorTitle(data.thread.title)), link("Все диалоги", base));
   const log = node("div", undefined, "tutor-log");
   log.setAttribute("aria-label", "История диалога");
   log.tabIndex = 0;
@@ -246,7 +254,8 @@ function conversation(root, data, { api, json, renderMarkdown, refreshBalance },
   }
   root.append(earlier, log, issue);
   log.hidden = !data.turns.length;
-  log.scrollTop = log.scrollHeight;
+  // When the last answer is longer than the viewport, start at its question.
+  log.scrollTop = log.lastElementChild?.offsetTop || 0;
   if (!data.can_ask || !data.available) {
     root.append(node("p", data.can_ask ? "Не все выбранные записи доступны. Начни новый диалог."
       : "Для новых вопросов нужен тариф с доступом к тьютору."));

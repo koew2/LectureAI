@@ -1,10 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { studyRoute } from "../app/web/assets/study-tools.js";
-import { sourceURL } from "../app/web/assets/smart-tutor.js";
+import { sourceURL, tutorTitle } from "../app/web/assets/smart-tutor.js";
 import { smartHash } from "../app/web/assets/smart.js";
 
 const id = "e38e0729-e6ba-4300-8a4d-bb7ed05042af";
+
+test("Длинные названия диалогов показываются с многоточием на границе слова", () => {
+  assert.equal(tutorTitle("Астрономия"), "Астрономия");
+  const start = "Выбранные лекции · Сравни движение Земли за сутки и за год.";
+  assert.equal(tutorTitle(start + " Объясни разницу."), start.slice(0, -1) + "…");
+});
 
 test("study activities restore a private conversation, ticket or plan by ID", () => {
   for (const section of ["tutor", "plan", "oral"]) {
