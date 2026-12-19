@@ -3,21 +3,24 @@
 import re
 from contextlib import suppress
 from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import Path, PureWindowsPath
 from typing import Annotated, Literal
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
-from anyio import CancelScope
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import func, select, text
+from anyio import CancelScope, CapacityLimiter, to_thread
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.datastructures import UploadFile
 
 from app.api.deps import CurrentUser, SessionDep, SettingsDep, owned_lecture
 from app.api.limits import limit_chat, limit_upload
 from app.api.subjects import owned_subject
 from app.checkout_models import Quote
 from app.core.config import Settings
-from app.models import AudioFile, LectureStatus
+from app.material_models import MaterialEdit
+from app.models import AudioFile, LectureStatus, Summary, Transcription
 from app.recovery import is_stalled, publish, schedule_lecture
 from app.schemas import (
     ChatRequest,
@@ -32,9 +35,17 @@ from app.services.ai import AIService, AIUnavailable
 from app.services.billing import reserve_question, settle_question
 from app.services.checkout import Offer, prepare_retry
 from app.services.event_log import add_event, record_event
-from app.services.quotes import store_quote
+from app.services.material_extract import (
+    DOCUMENT_EXTENSIONS,
+    MAX_DOCUMENT_BYTES,
+    MAX_PHOTO_BYTES,
+    PHOTO_EXTENSIONS,
+    MaterialError,
+    normalize_photo,
+)
+from app.services.materials import authorize_source, material_access, material_notes, snippet
+from app.services.quotes import check_storage, storage_lock, store_quote
 from app.services.storage import (
-    check_account_upload_quota,
     discard_upload,
     open_audio_upload,
     save_upload,
@@ -44,14 +55,16 @@ from app.services.trials import TRIAL_LIFETIME, incoming_directory
 from app.worker import enqueue_lecture
 
 router = APIRouter(prefix="/lectures", tags=["Lectures"])
+_PHOTO_DECODERS = CapacityLimiter(2)
 
 
-def _upload_schema(*, include_subject: bool) -> dict[str, object]:
+def upload_schema(*, include_subject: bool, include_language: bool = True) -> dict[str, object]:
     # Keep multipart documented while parsing explicitly after route dependencies.
     properties: dict[str, object] = {
         "file": {"type": "string", "format": "binary"},
-        "language": {"type": "string", "maxLength": 4},
     }
+    if include_language:
+        properties["language"] = {"type": "string", "maxLength": 4}
     if include_subject:
         properties["subject_id"] = {"type": "string", "format": "uuid"}
     schema = {"type": "object", "required": ["file"], "properties": properties}
@@ -63,7 +76,7 @@ def _upload_schema(*, include_subject: bool) -> dict[str, object]:
     }
 
 
-UPLOAD_SCHEMA = _upload_schema(include_subject=False)
+UPLOAD_SCHEMA = upload_schema(include_subject=False)
 
 
 def _validate_language(language: str) -> str:
@@ -100,7 +113,40 @@ async def list_lectures(
         statement = statement.where(AudioFile.status == LectureStatus.completed)
     if term := q.strip():
         # Literal, case-insensitive search including Cyrillic on PostgreSQL and SQLite.
-        statement = statement.where(AudioFile.filename.regexp_match("(?i)" + re.escape(term)))
+        pattern = "(?i)" + re.escape(term)
+        raw_notes = func.coalesce(MaterialEdit.text, Summary.structured_markdown)
+        notes = func.replace(func.replace(func.replace(raw_notes, "**", ""), "==", ""), "`", "")
+        visible = AudioFile.status == LectureStatus.completed
+        matched = (
+            statement.outerjoin(Summary, Summary.file_id == AudioFile.id)
+            .outerjoin(MaterialEdit, MaterialEdit.file_id == AudioFile.id)
+            .outerjoin(Transcription, Transcription.file_id == AudioFile.id)
+            .where(
+                or_(
+                    AudioFile.filename.regexp_match(pattern),
+                    and_(
+                        visible,
+                        or_(
+                            raw_notes.regexp_match(pattern),
+                            notes.regexp_match(pattern),
+                            Transcription.clean_text.regexp_match(pattern),
+                        ),
+                    ),
+                )
+            )
+            .add_columns(notes, raw_notes, Transcription.clean_text)
+            .order_by(AudioFile.created_at.desc(), AudioFile.id.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+        results = []
+        for lecture, markdown, original, transcript in await session.execute(matched):
+            item = _list_item(lecture, settings)
+            if lecture.status == LectureStatus.completed:
+                item.summary_match = snippet(markdown, term) or snippet(original, term)
+                item.transcript_match = snippet(transcript, term)
+            results.append(item)
+        return results
     statement = statement.order_by(AudioFile.created_at.desc(), AudioFile.id.desc())
     lectures = await session.scalars(statement.offset(offset).limit(limit))
     return [_list_item(lecture, settings) for lecture in lectures]
@@ -118,10 +164,14 @@ async def list_lectures(
         422: {"description": "Missing audio file, invalid language or invalid subject ID"},
         507: {"description": "Insufficient audio storage"},
     },
-    openapi_extra=_upload_schema(include_subject=True),
+    openapi_extra=upload_schema(include_subject=True),
 )
 async def upload_lecture(
-    request: Request, user: CurrentUser, session: SessionDep, settings: SettingsDep
+    request: Request,
+    user: CurrentUser,
+    session: SessionDep,
+    settings: SettingsDep,
+    recording_id: Annotated[UUID | None, Header(alias="X-Recording-Id")] = None,
 ) -> UploadResponse | Offer:
     """Accept mp3/wav/m4a/ogg for background validation, transcription and study generation."""
     if settings.billing_mode != "off":
@@ -130,7 +180,10 @@ async def upload_lecture(
             if subject_id is not None:
                 await owned_subject(subject_id, user.id, session)
             return await store_quote(session, settings, user.id, file, size, selected, subject_id)
-    return await store_lecture(request, session, settings, user_id=user.id)
+    # Metered uploads already deduplicate by digest in store_quote.
+    return await store_lecture(
+        request, session, settings, user_id=user.id, recording_id=recording_id
+    )
 
 
 async def store_lecture(
@@ -140,21 +193,54 @@ async def store_lecture(
     *,
     user_id: UUID | None,
     trial_digest: str | None = None,
+    material: bool = False,
+    recording_id: UUID | None = None,
 ) -> UploadResponse:
-    file_id = uuid4()
+    # A browser can disappear between a successful commit and receipt of our response.
+    # Scope the draft identity to the account, even for an identical client-supplied UUID.
+    file_id = uuid5(user_id, f"recorder:{recording_id}") if user_id and recording_id else uuid4()
+    source = "audio"
+    if material:
+        settings = settings.model_copy(
+            update={"max_upload_bytes": min(MAX_DOCUMENT_BYTES, settings.max_upload_bytes)}
+        )
     path: Path | None = None
     commit_started = False
     try:
         async with open_audio_upload(request, settings) as (file, size, language, subject_id):
-            selected = _validate_language(language or settings.whisper_language or "auto")
+            filename = PureWindowsPath(file.filename or "").name.replace("\x00", "")[:255]
+            if material:
+                extension = Path(file.filename or "").suffix.lower()
+                if extension not in DOCUMENT_EXTENSIONS | PHOTO_EXTENSIONS:
+                    raise HTTPException(415, "Выбери PDF, DOCX, PPTX, TXT, JPEG, PNG или WebP.")
+                if not size:
+                    raise HTTPException(400, "В файле нет данных.")
+                source = "photo" if extension in PHOTO_EXTENSIONS else "document"
+                if source == "photo":
+                    if size > MAX_PHOTO_BYTES:
+                        raise HTTPException(413, "Фото больше 12 МиБ.")
+                    if (
+                        not user_id
+                        or not (await material_access(session, settings, user_id)).photos
+                    ):
+                        raise HTTPException(403, "Фотографии доступны с тарифа Student.")
+                    # Strip location and device metadata before the first durable write.
+                    try:
+                        jpeg = await to_thread.run_sync(
+                            normalize_photo, await file.read(), limiter=_PHOTO_DECODERS
+                        )
+                    except MaterialError as exc:
+                        raise HTTPException(422, str(exc)) from None
+                    size = len(jpeg)
+                    file = UploadFile(BytesIO(jpeg), filename="photo.jpg", size=size)
+                selected = "auto"
+            else:
+                selected = _validate_language(language or settings.whisper_language or "auto")
             if subject_id is not None:
                 if user_id is None:
                     raise HTTPException(status_code=422, detail="A trial cannot have a subject")
                 await owned_subject(subject_id, user_id, session)
-            if session.get_bind().dialect.name == "postgresql":
-                # All API instances sharing the PostgreSQL DB share the audio volume.
-                # A transaction lock protects the reserve across accounts until commit.
-                await session.execute(text("SELECT pg_advisory_xact_lock(1063985410, 1)"))
+            await storage_lock(session)
             if user_id is None:
                 active = await session.scalar(
                     select(func.count(AudioFile.id)).where(AudioFile.user_id.is_(None))
@@ -163,13 +249,22 @@ async def store_lecture(
                     raise HTTPException(status_code=503, detail="Guest storage is full")
                 storage = settings.model_copy(update={"upload_dir": incoming_directory(settings)})
             else:
-                paths = await session.scalars(
-                    select(AudioFile.file_path).where(AudioFile.user_id == user_id)
-                )
-                await check_account_upload_quota(paths.all(), size, settings.upload_quota_bytes)
+                if recording_id:
+                    existing = await session.scalar(
+                        select(AudioFile).where(
+                            AudioFile.id == file_id, AudioFile.user_id == user_id
+                        )
+                    )
+                    if existing:
+                        return UploadResponse(id=file_id, status=existing.status)
+                await check_storage(session, settings, user_id, size)
                 storage = settings
-            path = await save_upload(file, file_id, storage)
-            filename = PureWindowsPath(file.filename or "").name.replace("\x00", "")[:255]
+            if material:
+                path = await save_upload(
+                    file, file_id, storage, formats=set(DOCUMENT_EXTENSIONS | PHOTO_EXTENSIONS)
+                )
+            else:
+                path = await save_upload(file, file_id, storage)
         lecture = AudioFile(
             id=file_id,
             user_id=user_id,
@@ -179,7 +274,10 @@ async def store_lecture(
             file_path=str(path),
             filename=filename,
             language=selected,
+            source_kind=source,
         )
+        if material and user_id is not None:
+            await authorize_source(session, settings, user_id, lecture)
         schedule_lecture(lecture, settings)
         session.add(lecture)
         await session.flush()
@@ -263,7 +361,11 @@ async def schedule_retry(
     file_id = lecture.id
     if lecture.status in (LectureStatus.pending, LectureStatus.processing):
         raise HTTPException(status_code=409, detail="Lecture is already queued")
-    if body.language is not None:
+    if lecture.source_kind != "audio":
+        if body.language or body.confirm_language or not lecture.user_id:
+            raise HTTPException(422, "Выбор языка записи доступен только для аудио.")
+        await authorize_source(session, settings, lecture.user_id, lecture)
+    elif body.language is not None:
         # Keep the previous transcript and language intact if the replacement fails.
         lecture.requested_language = _validate_language(body.language)
     elif body.confirm_language:
@@ -300,6 +402,10 @@ async def get_lecture(
             elif result.transcription and lecture.status == LectureStatus.processing:
                 result.processing_step = "notes"
             result.transcription = None
+    if result.summary and lecture.summary:
+        result.notes = material_notes(lecture.summary, await session.get(MaterialEdit, file_id))
+        if lecture.status == LectureStatus.completed:
+            result.features = await material_access(session, settings, user.id)
     return result
 
 

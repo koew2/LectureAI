@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from sqlalchemy import select
 
 from app.api.deps import CurrentUser, SessionDep, SettingsDep
+from app.material_models import MaterialEdit
 from app.models import AudioFile, LectureStatus, Summary
 from app.services.exports import export_summary
 from app.services.rate_limit import get_rate_limiter
@@ -52,7 +53,10 @@ async def summary_response(
     title: str | None, markdown: str, key_points: list[str], format: ExportFormat
 ) -> Response:
     """Call only after verifying ownership of the lecture or the temporary preview."""
-    title = re.sub(r"(?i)\.(mp3|wav|m4a)$", "", title or "") or "Лекция"
+    title = (
+        re.sub(r"(?i)\.(mp3|wav|m4a|ogg|pdf|docx|pptx|txt|png|jpe?g|webp)$", "", title or "")
+        or "Лекция"
+    )
     data = await to_thread.run_sync(
         export_summary, title, markdown, key_points, format, limiter=_LIMIT
     )
@@ -79,8 +83,10 @@ async def download_summary(
                 AudioFile.filename,
                 AudioFile.status,
                 Summary.structured_markdown,
+                MaterialEdit.text,
                 Summary.key_points_json,
             )
+            .outerjoin(MaterialEdit, MaterialEdit.file_id == AudioFile.id)
             .outerjoin(Summary, Summary.file_id == AudioFile.id)
             .where(AudioFile.id == file_id, AudioFile.user_id == user.id)
         )
@@ -91,7 +97,7 @@ async def download_summary(
         raise HTTPException(status_code=409, detail="Summary is not ready")
     await session.rollback()
     return await summary_response(
-        row.filename, row.structured_markdown, row.key_points_json, format
+        row.filename, row.text or row.structured_markdown, row.key_points_json, format
     )
 
 

@@ -28,6 +28,9 @@ dependencies = [
     "python-dotenv>=1,<2",
     "python-docx>=1.2,<2",
     "reportlab>=4.4.4,<5",
+    "pypdf>=6.8,<8",
+    "defusedxml>=0.7.1,<1",
+    "Pillow>=11.3,<14",
 ]
 
 [project.optional-dependencies]
@@ -41,7 +44,7 @@ dev = [
     "mypy>=1.14,<2",
     "types-aiofiles>=24.1",
     "types-reportlab>=4.4",
-    "pypdf>=6.8,<8",
+    "types-defusedxml>=0.7",
 ]
 
 [tool.hatch.build.targets.wheel]

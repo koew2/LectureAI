@@ -8,12 +8,13 @@ from uuid import UUID, uuid4
 
 from anyio import CancelScope, CapacityLimiter, to_thread
 from fastapi import HTTPException
-from sqlalchemy import select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
 from app.checkout_models import Quote
 from app.core.config import Settings
+from app.material_models import MaterialPhoto
 from app.models import AudioFile
 from app.schemas import UploadResponse
 from app.services.checkout import DRAFT_LIFETIME, Offer, lock_file, offer
@@ -30,7 +31,8 @@ def _measure(settings: Settings, path: Path) -> tuple[float, str]:
     return FasterWhisperTranscriber(settings).measure_seconds(path), digest
 
 
-async def _storage_lock(session: AsyncSession) -> None:
+async def storage_lock(session: AsyncSession) -> None:
+    """Protect account quotas and the volume reserve across all API instances until commit."""
     if session.get_bind().dialect.name == "postgresql":
         await session.execute(text("SELECT pg_advisory_xact_lock(1063985410, 1)"))
 
@@ -40,6 +42,23 @@ async def account_paths(session: AsyncSession, user_id: UUID) -> list[str]:
     files = select(AudioFile.file_path).where(AudioFile.user_id == user_id)
     drafts = select(Quote.file_path).where(Quote.user_id == user_id)
     return list(await session.scalars(files.union(drafts)))
+
+
+async def check_storage(
+    session: AsyncSession, settings: Settings, user_id: UUID, incoming: int
+) -> None:
+    # Timed photos live in PostgreSQL so rollback and quote expiry are atomic.
+    photos = await session.scalar(
+        select(func.sum(func.length(MaterialPhoto.image))).where(
+            or_(
+                MaterialPhoto.file_id.in_(select(AudioFile.id).where(AudioFile.user_id == user_id)),
+                MaterialPhoto.quote_id.in_(select(Quote.id).where(Quote.user_id == user_id)),
+            )
+        )
+    )
+    await check_account_upload_quota(
+        await account_paths(session, user_id), incoming + (photos or 0), settings.upload_quota_bytes
+    )
 
 
 async def store_quote(
@@ -58,11 +77,11 @@ async def store_quote(
     path = None
     committed = False
     try:
-        await _storage_lock(session)
+        await storage_lock(session)
         path = await save_upload(file, file_id, settings)
         await session.commit()
         duration, digest = await to_thread.run_sync(_measure, settings, path, limiter=_DECODERS)
-        await _storage_lock(session)
+        await storage_lock(session)
         existing_id = None
         if settings.billing_mode != "off":
             existing_id = await session.scalar(
@@ -93,9 +112,7 @@ async def store_quote(
             if register:
                 await session.commit()
             return UploadResponse(id=existing.id, status=lecture.status)
-        await check_account_upload_quota(
-            await account_paths(session, user_id), size, settings.upload_quota_bytes
-        )
+        await check_storage(session, settings, user_id, size)
         if register:
             await register(file_id)
         filename = PureWindowsPath(file.filename or "").name.replace("\x00", "")[:255]

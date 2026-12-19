@@ -7,13 +7,13 @@ import { showConnections } from "./connections.js";
 const el = (id) => document.getElementById(id);
 const titles = {
   home: "Последние лекции", stats: "По лекциям", notes: "Выбери конспект",
-  tests: "Тесты по лекциям", cards: "Наборы карточек", lectures: "Все записи",
+  tests: "Тесты по лекциям", cards: "Наборы карточек", lectures: "Все лекции",
 };
 const materialTabs = { cards: "cards", tests: "quiz" };
 const pageSize = 30;
 const baseTitle = document.title;
 
-export function createCabinet({ api, json, open, clear, lectureName, statusBadge, isTrial, renderMarkdown, refreshBalance }) {
+export function createCabinet({ api, json, open, clear, lectureName, statusBadge, isTrial, renderMarkdown, refreshBalance, uploadPage }) {
   const subjects = subjectManager(api, json, refresh);
   const extra = el("study-extra");
   let stopExtra;
@@ -85,6 +85,7 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     for (const id of ["lecture-list", "study-title", "study-metrics", "progress-tracks", "library-notice"]) el(id).replaceChildren();
     search.value = "";
     el("upload-panel").hidden = false;
+    uploadPage(user?.user_id, false);
     if (!user) {
       if (location.hash.startsWith("#study/")) history.replaceState(null, "", location.pathname + location.search);
       return;
@@ -117,6 +118,7 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     el("subject-panel").hidden = !home && page !== "subjects";
     el("library-panel").hidden = !showList;
     el("upload-panel").hidden = page !== "upload";
+    uploadPage(user.user_id, page === "upload");
     el("library-title").textContent = titles[page] || "";
     el("library-filters").hidden = el("reload-list").hidden = home;
     el("all-lectures").hidden = !home;
@@ -168,7 +170,8 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     el("back-library").querySelector("span").textContent = ({
       home: "На главную", notes: "К конспектам", tests: "К тестам", cards: "К карточкам", stats: "К статистике",
     })[from] || "К лекциям";
-    const hash = "#study/lecture/" + id + "/" + tab;
+    let hash = "#study/lecture/" + id + "/" + tab;
+    if (location.hash.startsWith(hash + "?find=")) hash = location.hash;
     const state = { studyList: back, owner: user.user_id };
     if (location.hash !== hash) history.pushState(state, "", hash);
     else history.replaceState(state, "", hash);
@@ -231,6 +234,8 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     const title = node("span");
     const date = new Date(lecture.created_at).toLocaleDateString("ru-RU", { day: "numeric", month: "short", year: "numeric" });
     const details = [subjects.name(lecture.subject_id), date];
+    if (lecture.source_kind === "photo") details.push("Фото");
+    if (lecture.source_kind === "document") details.push("Документ");
     if (lecture.original_duration > 300) details.push("Первые 5 мин");
     else if (lecture.duration) details.push(durationLabel(lecture.duration));
     title.append(node("strong", lectureName(lecture)), node("small", details.join(" · ")));
@@ -243,6 +248,21 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     } else link.append(statusBadge(lecture));
     row.append(link);
     if (["home", "lectures"].includes(route.page)) row.append(subjects.moveButton(lecture));
+    if (route.q && (lecture.transcript_match || lecture.summary_match)) {
+      row.classList.add("found-material");
+      for (const [view, snippet] of [["summary", lecture.summary_match], ["transcript", lecture.transcript_match]]) {
+        if (!snippet) continue;
+        const hit = node("a", undefined, "material-match");
+        const query = route.q.trim();
+        hit.href = "#study/lecture/" + lecture.id + "/" + view + "?find=" + encodeURIComponent(query);
+        const label = view === "summary" ? "Конспект" : lecture.source_kind === "audio" ? "Расшифровка" : "Источник";
+        hit.append(node("strong", label));
+        const start = snippet.toLowerCase().indexOf(query.toLowerCase());
+        if (start < 0) hit.append(snippet);
+        else hit.append(snippet.slice(0, start), node("mark", snippet.slice(start, start + query.length)), snippet.slice(start + query.length));
+        row.append(hit);
+      }
+    }
     return row;
   }
 

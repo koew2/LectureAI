@@ -23,8 +23,7 @@ from app.recovery import is_stalled
 from app.schemas import LectureRetryRequest, SummaryResponse, TrialResponse, UploadResponse
 from app.services.billing import reward_for_lecture
 from app.services.event_log import add_event
-from app.services.quotes import account_paths
-from app.services.storage import check_account_upload_quota
+from app.services.quotes import check_storage
 from app.services.trials import TRIAL_LIFETIME, preview_path
 
 router = APIRouter(prefix="/trials", tags=["Free trial"])
@@ -180,12 +179,11 @@ async def save_trial(
         or Path(trial.file_path) != preview
     ):
         raise HTTPException(409, "Trial is not ready")
-    paths = await account_paths(session, user.id)
     try:
         size = (await run_in_threadpool(preview.stat)).st_size
     except OSError:
         raise HTTPException(404, "Audio not found") from None
-    await check_account_upload_quota(paths, size, settings.upload_quota_bytes)
+    await check_storage(session, settings, user.id, size)
     trial.user_id = user.id
     trial.trial_digest = None
     trial.trial_expires_at = None
