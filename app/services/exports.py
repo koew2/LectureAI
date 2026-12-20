@@ -8,6 +8,7 @@ from functools import cache
 from io import BytesIO
 from pathlib import Path
 from threading import Lock
+from typing import Literal
 from xml.sax.saxutils import escape
 
 from docx import Document
@@ -16,25 +17,33 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_COLOR_INDEX, WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Mm, Pt, RGBColor
-from pydantic import TypeAdapter
+from docx.text.paragraph import Paragraph as WordParagraph
 from reportlab.lib.colors import HexColor
+from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import registerFont, registerFontFamily
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
-from reportlab.platypus import BaseDocTemplate, Flowable, Paragraph, SimpleDocTemplate
+from reportlab.platypus import (
+    BaseDocTemplate,
+    Flowable,
+    LongTable,
+    Paragraph,
+    SimpleDocTemplate,
+    TableStyle,
+)
 
-from app.schemas import SummaryMarkdown
+from app.services.note_text import NoteTable, inline_runs, note_blocks, pipe_line
 
-_MARKDOWN = TypeAdapter(SummaryMarkdown)
-_INLINE = re.compile(r"(\*\*[^*]+\*\*|==(?:[^=]|=(?!=))+==|`[^`]+`)")
 _FONT_DIR = Path(__file__).resolve().parents[1] / "fonts"
 _PDF_LOCK = Lock()
 _ACCENT = "6137CB"
 _INK = "1C1B20"
 _MUTED = "605E67"
+_HEADER_FILL = "F0ECFC"
+_GRID = "D1C9E6"
 
 
 @dataclass(frozen=True)
@@ -42,6 +51,7 @@ class _Block:
     style: str
     text: str
     marker: str | None = None
+    table: NoteTable | None = None
 
 
 def _clean(text: str) -> str:
@@ -50,19 +60,30 @@ def _clean(text: str) -> str:
 
 
 def _blocks(title: str, markdown: str, key_points: list[str]) -> Iterator[_Block]:
-    # Older saved summaries need the same newline repair as the lecture detail API.
-    body = _clean(_MARKDOWN.validate_python(markdown))
-    outline = "\n".join(f"- {point}" for point in key_points)
-    if outline and (body == outline or body.endswith("\n" + outline)):
-        body = body.removesuffix(outline).rstrip()
+    body = _clean(markdown)
+    for points in (key_points, [" ".join(point.split()) for point in key_points]):
+        outline = "\n".join(f"- {point}" for point in points)
+        if outline and (body == outline or body.endswith("\n" + outline)):
+            body = body.removesuffix(outline).rstrip()
+            break
 
-    lines = [line.strip() for line in body.splitlines() if line.strip()]
+    lines = list(note_blocks(body))
     # Prefer the lecture topic to a recorder's machine-generated filename.
-    if lines and lines[0].startswith("# "):
-        title = lines.pop(0)[2:].strip()
+    first = lines[0] if lines else None
+    if isinstance(first, str) and first.startswith("# ") and not pipe_line(first):
+        title = first[2:].strip()
+        lines = lines[1:]
     yield _Block("Title", _clean(title) or "Конспект лекции")
     number = 0
     for line in lines:
+        if isinstance(line, NoteTable):
+            number = 0
+            yield _Block("Table", "", table=line)
+            continue
+        if pipe_line(line):
+            number = 0
+            yield _Block("Normal", line)
+            continue
         if numbered := re.fullmatch(r"\d+[.)]\s+(.+)", line):
             number += 1
             yield _Block("List Number", numbered[1], f"{number}.")
@@ -81,21 +102,9 @@ def _blocks(title: str, markdown: str, key_points: list[str]) -> Iterator[_Block
             yield _Block("List Bullet", _clean(point), "•")
 
 
-def _runs(text: str) -> Iterator[tuple[str, str]]:
-    for part in _INLINE.split(text):
-        if part.startswith("**") and part.endswith("**") and len(part) > 4:
-            yield "bold", part[2:-2]
-        elif part.startswith("==") and part.endswith("==") and len(part) > 4:
-            yield "highlight", part[2:-2]
-        elif part.startswith("`") and part.endswith("`") and len(part) > 2:
-            yield "code", part[1:-1]
-        elif part:
-            yield "plain", part
-
-
 def _pdf_text(text: str) -> str:
     result = []
-    for kind, value in _runs(text):
+    for kind, value in inline_runs(text):
         safe = escape(value)
         if kind == "bold":
             safe = f"<b>{safe}</b>"
@@ -117,6 +126,64 @@ def _page(canvas: Canvas, doc: BaseDocTemplate) -> None:
     canvas.drawRightString(A4[0] - 22 * mm, A4[1] - 15 * mm, "Конспект лекции")
     canvas.drawCentredString(A4[0] / 2, 12 * mm, str(doc.page))
     canvas.restoreState()
+
+
+def _column_shares(table: NoteTable) -> list[float]:
+    """Reserve space for every column and give the rest to longer explanations."""
+    weights = [
+        max(8, min(44, max(len(cell) for cell in column)))
+        for column in zip(*table.rows, strict=True)
+    ]
+    total = sum(weights)
+    return [0.6 / len(weights) + 0.4 * weight / total for weight in weights]
+
+
+def _pdf_table(table: NoteTable, width: float) -> LongTable:
+    columns = len(table.alignments)
+    widths = [width * share for share in _column_shares(table)]
+    align: dict[str, Literal[0, 1, 2]] = {"left": TA_LEFT, "center": TA_CENTER, "right": TA_RIGHT}
+    size = 9.5 if columns <= 6 else 8
+    rows = []
+    for index, row in enumerate(table.rows):
+        cells = []
+        for value, alignment in zip(row, table.alignments, strict=True):
+            style = ParagraphStyle(
+                "Cell",
+                fontName="DejaVuSans-Bold" if index == 0 else "DejaVuSans",
+                fontSize=size,
+                leading=size + 3,
+                textColor=HexColor("#" + _INK),
+                alignment=align[alignment],
+                splitLongWords=True,
+                allowOrphans=1,
+                allowWidows=1,
+            )
+            cells.append(Paragraph(_pdf_text(value), style))
+        rows.append(cells)
+    # A huge repeated heading can leave no room for even one data row on a new page.
+    # Allow such headings to span pages once instead of causing a layout error.
+    repeat = all(
+        cell.wrap(col_width - 8, A4[1])[1] < A4[1] / 3
+        for cell, col_width in zip(rows[0], widths, strict=True)
+    )
+    return LongTable(
+        rows,
+        colWidths=widths,
+        repeatRows=int(repeat),
+        splitInRow=1,
+        spaceAfter=10,
+        style=TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), HexColor("#" + _HEADER_FILL)),
+                ("GRID", (0, 0), (-1, -1), 0.5, HexColor("#" + _GRID)),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]
+        ),
+    )
 
 
 def _pdf(blocks: list[_Block]) -> bytes:
@@ -165,10 +232,15 @@ def _pdf(blocks: list[_Block]) -> bytes:
         "List Bullet": item,
         "List Number": item,
     }
-    story: list[Flowable] = [
-        Paragraph(_pdf_text(block.text), styles[block.style], bulletText=block.marker)
-        for block in blocks
-    ]
+    story: list[Flowable] = []
+    for block in blocks:
+        if block.table is not None:
+            # SimpleDocTemplate gives its frame six points of padding on either side.
+            story.append(_pdf_table(block.table, doc.width - 12))
+        else:
+            story.append(
+                Paragraph(_pdf_text(block.text), styles[block.style], bulletText=block.marker)
+            )
     doc.build(story, onFirstPage=_page, onLaterPages=_page)
     return buffer.getvalue()
 
@@ -219,6 +291,63 @@ def _word_layout(doc: WordDocument) -> None:
     footer._p.append(page)
 
 
+def _word_runs(
+    paragraph: WordParagraph, text: str, *, header: bool = False, size: float | None = None
+) -> None:
+    for kind, value in inline_runs(text):
+        run = paragraph.add_run(value)
+        if header or kind == "bold":
+            run.bold = True
+        if size is not None:
+            run.font.size = Pt(size)
+        if kind == "highlight":
+            run.font.highlight_color = WD_COLOR_INDEX.YELLOW
+        elif kind == "code":
+            run.font.name = "Consolas"
+            run.font.color.rgb = RGBColor.from_string(_ACCENT)
+
+
+def _word_table(doc: WordDocument, source: NoteTable) -> None:
+    columns = len(source.alignments)
+    table = doc.add_table(rows=len(source.rows), cols=columns)
+    table.autofit = False
+    widths = [Mm(166 * share) for share in _column_shares(source)]
+    for column, width in zip(table.columns, widths, strict=True):
+        column.width = width
+    borders = OxmlElement("w:tblBorders")
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        edge = OxmlElement("w:" + side)
+        edge.set(qn("w:val"), "single")
+        edge.set(qn("w:sz"), "4")
+        edge.set(qn("w:color"), _GRID)
+        borders.append(edge)
+    table._tbl.tblPr.insert_element_before(borders, "w:tblLayout", "w:tblLook")
+    align = {
+        "left": WD_ALIGN_PARAGRAPH.LEFT,
+        "center": WD_ALIGN_PARAGRAPH.CENTER,
+        "right": WD_ALIGN_PARAGRAPH.RIGHT,
+    }
+    repeat = max(map(len, source.rows[0])) * columns <= 1024
+    for index, (row, values) in enumerate(zip(table.rows, source.rows, strict=True)):
+        if index == 0 and repeat:
+            row._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+        for cell, value, alignment, width in zip(
+            row.cells, values, source.alignments, widths, strict=True
+        ):
+            cell.width = width
+            if index == 0:
+                shade = OxmlElement("w:shd")
+                shade.set(qn("w:fill"), _HEADER_FILL)
+                cell._tc.get_or_add_tcPr().append(shade)
+            paragraph = cell.paragraphs[0]
+            paragraph.alignment = align[alignment]
+            spacing = paragraph.paragraph_format
+            spacing.space_before = spacing.space_after = Pt(4)
+            spacing.keep_with_next = index == 0 and repeat
+            spacing.widow_control = False
+            _word_runs(paragraph, value, header=index == 0, size=10 if columns <= 6 else 8)
+
+
 def _docx(blocks: list[_Block]) -> bytes:
     doc = Document()
     _word_layout(doc)
@@ -230,6 +359,9 @@ def _docx(blocks: list[_Block]) -> bytes:
     numbering = doc.part.numbering_part.element
     list_id = 0
     for block in blocks:
+        if block.table is not None:
+            _word_table(doc, block.table)
+            continue
         paragraph = doc.add_paragraph(style=block.style)
         if block.style == "List Number":
             if block.marker == "1.":
@@ -242,15 +374,7 @@ def _docx(blocks: list[_Block]) -> bytes:
                 list_id = sequence.numId
             num = paragraph._p.get_or_add_pPr().get_or_add_numPr()
             num.get_or_add_numId().val = list_id
-        for kind, value in _runs(block.text):
-            run = paragraph.add_run(value)
-            if kind == "bold":
-                run.bold = True
-            elif kind == "highlight":
-                run.font.highlight_color = WD_COLOR_INDEX.YELLOW
-            elif kind == "code":
-                run.font.name = "Consolas"
-                run.font.color.rgb = RGBColor.from_string(_ACCENT)
+        _word_runs(paragraph, block.text)
     buffer = BytesIO()
     doc.save(buffer)
     return buffer.getvalue()

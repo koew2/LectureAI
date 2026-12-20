@@ -8,7 +8,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from redis.asyncio import Redis
 from sqlalchemy import text
@@ -137,17 +137,29 @@ app.include_router(trials.router, prefix="/api/v1")
 app.include_router(options.router, prefix="/api/v1")
 app.include_router(docs.router)
 web_dir = Path(__file__).with_name("web")
-app.mount("/assets", StaticFiles(directory=web_dir / "assets"), name="assets")
+
+
+class WebAssets(StaticFiles):
+    """Revalidate unversioned module imports after a release, keeping ETag support."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if path.endswith((".js", ".css", ".json")):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/assets", WebAssets(directory=web_dir / "assets"), name="assets")
 
 
 @app.get("/", include_in_schema=False)
 async def index() -> FileResponse:
-    return FileResponse(web_dir / "index.html")
+    return FileResponse(web_dir / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/admin", include_in_schema=False)
 async def admin_page() -> FileResponse:
-    return FileResponse(web_dir / "admin.html")
+    return FileResponse(web_dir / "admin.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.exception_handler(RequestValidationError)

@@ -53,8 +53,8 @@
 бонусы, поэтому откат `0014_referrals` при наличии таких записей заблокирован.
 
 1. Следуй [инструкции для тестовых тарифов](billing.md). Для нового файла настроек
-   выполни `python scripts/setup_env.py --billing demo`. Укажи модель и ключ
-   выбранного провайдера ИИ только в локальном `.env.demo`. В этом режиме оплата
+   выполни `python scripts/setup_env.py --billing demo`. Для внешнего ИИ укажи модель
+   и ключ в локальном `.env.demo`. Можно выбрать локальный имитатор. В режиме demo оплата
    имитируется. Используй отдельную базу с суффиксом `_demo_sandbox` и свободные
    порты. Для проверки экзамена выбери Pro и подтверди имитацию оплаты.
 2. Если бот нужен, укажи в `.env.demo` имя бота без `@` в `TELEGRAM_BOT_USERNAME`
@@ -74,6 +74,12 @@
 ```sh
 docker compose --env-file .env.demo -f compose.yaml -f compose.billing.yaml --profile telegram up -d --build
 ```
+
+Для локального имитатора добавь `-f compose.demo.yaml` после `-f compose.billing.yaml`.
+Этот вариант требует `TELEGRAM_TEST_CHAT_ID` для одного разрешённого чата.
+Если токен и ID находятся в игнорируемом файле `.env.telegram`, добавь
+`--env-file .env.telegram` сразу после `--env-file .env.demo`. Не запускай второй
+экземпляр с тем же токеном.
 
 Отдельный запуск без Compose возможен командой `python -m app.telegram_bot`.
 Процессу нужны общие PostgreSQL, Redis и каталог аудиозаписей с API и воркером,

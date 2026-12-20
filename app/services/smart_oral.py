@@ -15,11 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.exam_models import Exam
 from app.models import AudioFile, Flashcard, LectureStatus, Summary, Transcription, User
-from app.services.ai import AIService, AITruncated, AIUnavailable, _terms, relevant_context
+from app.services.ai import AIService, AITruncated, AIUnavailable, _context_ranges, _terms
 from app.services.billing import active_plan
 from app.services.exam_jobs import SourcesChanged, selected_summaries
 from app.services.smart_access import oral_limit
-from app.services.smart_ai import has_reference, remove_labels
+from app.services.smart_ai import has_reference, remove_labels, text_offset
 from app.smart_oral_models import SmartOralExam
 
 Level = Literal["easy", "normal", "strict"]
@@ -164,6 +164,7 @@ async def draw_ticket(session: AsyncSession, exam: SmartOralExam) -> None:
 class Moment(BaseModel):
     start: float | None
     text: str
+    offset: int | None = None
 
 
 class Evidence(BaseModel):
@@ -208,7 +209,13 @@ def _windows(cues: list[dict[str, str | float]], duration: float | None) -> list
 async def evidence(session: AsyncSession, exam: SmartOralExam, budget: int) -> Evidence:
     row = (
         await session.execute(
-            select(Summary, AudioFile.filename, AudioFile.duration, Transcription.timestamps_json)
+            select(
+                Summary,
+                AudioFile.filename,
+                AudioFile.duration,
+                Transcription.timestamps_json,
+                Transcription.clean_text,
+            )
             .join(AudioFile, AudioFile.id == Summary.file_id)
             .join(User, User.id == AudioFile.user_id)
             .outerjoin(Transcription, Transcription.file_id == AudioFile.id)
@@ -224,16 +231,20 @@ async def evidence(session: AsyncSession, exam: SmartOralExam, budget: int) -> E
     ).first()
     if row is None:
         raise SourcesChanged
-    summary, filename, duration, cues = row
+    summary, filename, duration, cues, transcript = row
     windows = _windows(cues or [], duration)
+    source_text = transcript if not cues and transcript and transcript.strip() else None
     if not windows:
-        # Some older lectures have only published notes. Never invent a position.
-        context = relevant_context(
-            summary.structured_markdown, exam.ticket, chunk_chars=budget // 4
-        )
-        if not context.strip():
+        # A document or scan has no clock. Rank the original passages just like audio.
+        # Legacy lectures without a transcript still have their published notes.
+        text = source_text or summary.structured_markdown
+        if not text.strip():
             raise SourcesChanged
-        windows = [Moment(start=None, text=context)]
+        windows = [
+            Moment(start=None, text=text[left:right])
+            for left, right in _context_ranges(text, 600)
+            if text[left:right].strip()
+        ]
     topic = exam.ticket.removesuffix(TASKS[exam.difficulty])
     terms = _terms(topic + " " + (exam.followup or ""))
     points = _terms(" ".join(summary.key_points_json))
@@ -252,7 +263,10 @@ async def evidence(session: AsyncSession, exam: SmartOralExam, budget: int) -> E
     for _, moment in ranked[:20]:
         if budget < 1:
             break
-        selected.append(Moment(start=moment.start, text=moment.text[:budget]))
+        excerpt = Moment(start=moment.start, text=moment.text[:budget])
+        if source_text:
+            excerpt.offset = text_offset(source_text, excerpt.text)
+        selected.append(excerpt)
         budget -= len(moment.text)
     return Evidence(title=title_of(summary, filename), moments=selected)
 
@@ -282,10 +296,7 @@ class StoredGrade(Grade):
     @classmethod
     def resolve(cls, result: Grade, material: Evidence) -> "StoredGrade":
         chosen = [material.moments[i - 1] for i in result.sources]
-        review = Evidence(
-            title=material.title,
-            moments=[Moment(start=m.start, text=m.text[:600]) for m in chosen],
-        )
+        review = Evidence(title=material.title, moments=chosen)
         return cls(**result.model_dump(), review=review)
 
 

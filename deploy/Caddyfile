@@ -24,6 +24,20 @@
 		}
 	}
 
+	# Audio answers use multipart form data. Allow 12 MiB plus framing.
+	@oralAnswer {
+		method POST
+		path_regexp oralAnswer ^/api/v1/smart/oral/[a-fA-F0-9-]+/answer/[12]/?$
+	}
+	handle @oralAnswer {
+		request_body {
+			max_size 13MiB
+		}
+		reverse_proxy api:8000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
 	@notes {
 		method PUT
 		path /api/v1/materials/*/notes /api/v1/materials/*/notes/

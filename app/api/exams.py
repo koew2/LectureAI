@@ -137,7 +137,7 @@ async def list_exams(user: CurrentUser, session: SessionDep, settings: SettingsD
     )
     return ExamCatalog(
         can_create=await _can_create(session, settings, user.id),
-        plans_enabled=settings.billing_mode != "off",
+        plans_enabled=settings.plans_visible,
         min_plan=settings.exam_min_plan,
         today=datetime.now(UTC).date(),
         max_lectures=MAX_LECTURES,

@@ -16,11 +16,17 @@ export function drawProgress(stats, home) {
   const empty = !stats.total_lectures;
   const ready = !!stats.completed_lectures;
   el("progress-title").textContent = empty ? "Начни с первой лекции" : ready ? "Твой прогресс" : "Материалы для занятий";
+  const review = el("progress-review");
+  review.hidden = !stats.due_cards;
+  review.textContent = stats.due_cards ? "Повторить сегодня · " + stats.due_cards : "";
+  el("quick-study").hidden = !home;
   const hint = el("progress-intro");
   hint.hidden = ready;
   hint.textContent = empty
-    ? "Загрузи запись, чтобы получить конспект, карточки и тест по своему материалу."
-    : "Когда лекция будет готова, здесь появится прогресс по карточкам и тестам.";
+    ? "Выбери запись или документ. Здесь появятся конспект, карточки и тест по твоему материалу."
+    : stats.processing_lectures
+      ? "Когда лекция будет готова, здесь появится прогресс по карточкам и тестам."
+      : "Открой лекцию, чтобы проверить язык записи или повторить обработку.";
   const tracks = el("progress-tracks");
   tracks.hidden = !ready;
   tracks.replaceChildren(
@@ -28,6 +34,7 @@ export function drawProgress(stats, home) {
     track("Пройдено тестов", stats.completed_quizzes, stats.completed_lectures, "tests"),
   );
   const action = el("progress-action");
+  el("progress-example").hidden = !empty || !home;
   action.hidden = !home && ready;
   action.textContent = empty ? "Загрузить первую лекцию" : ready ? "Вся статистика" : "Открыть лекции";
   action.href = empty ? "#study/upload" : ready ? "#study/stats" : "#study/lectures";

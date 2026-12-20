@@ -5,6 +5,7 @@ import logging
 import math
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -35,6 +36,7 @@ logger = logging.getLogger(__name__)
 DRAFT_LIFETIME = timedelta(hours=24)
 REVIEW_HOLD = timedelta(hours=24)
 FINAL = ("succeeded", "canceled", "failed")
+SimulatedStatus = Literal["succeeded", "canceled", "failed"]
 
 
 def utc(value: datetime) -> datetime:
@@ -274,9 +276,12 @@ async def prepare_retry(
 ) -> Offer | None:
     if lecture.user_id is None or settings.billing_mode == "off":
         return None
+    # Explicit retries use the current plan even for files without a checkout
+    # (documents, photos, claimed previews and recordings from before billing).
+    plan, _ = await active_plan(session, settings, lecture.user_id)
+    lecture.billing_priority = plan == "pro"
     quote = await session.get(Quote, lecture.id, with_for_update=True)
     if quote is None:
-        # A claimed guest preview or an existing, unmetered lecture.
         return None
     if quote.state == "paying" or (
         quote.state == "single" and lecture.status != LectureStatus.needs_review
@@ -298,8 +303,6 @@ async def prepare_retry(
         result = offer(quote, settings)
         await session.commit()
         return result
-    plan, _ = await active_plan(session, settings, lecture.user_id)
-    lecture.billing_priority = plan == "pro"
     return None
 
 
@@ -318,6 +321,13 @@ def prices(settings: Settings) -> dict[str, tuple[int, int, int]]:
         ),
         "single": (settings.billing_single_price, 0, 0),
     }
+
+
+def checked_allowance(settings: Settings, product: str, price: int) -> tuple[int, int]:
+    expected, minutes, questions = prices(settings)[product]
+    if price != expected:
+        raise HTTPException(409, "Цена изменилась. Обнови страницу тарифов.")
+    return minutes, questions
 
 
 async def create_order(
@@ -342,17 +352,17 @@ async def create_order(
         if (original.product, original.quote_id, original.price) != (product, quote_id, price):
             raise HTTPException(409, "Эта попытка уже использована для другой покупки")
         return original
-    expected, minutes, questions = prices(settings)[product]
-    if price != expected:
-        raise HTTPException(409, "Цена изменилась. Обнови страницу тарифов.")
+    minutes, questions = checked_allowance(settings, product, price)
     pending = await session.scalar(orders.where(Payment.status == "pending"))
     if pending:
         # A second key must not silently alias this order: replay after success
         # would otherwise create a new purchase under the unrecorded key.
         raise HTTPException(409, "Сначала заверши предыдущую оплату в разделе «Тариф и баланс»")
     plan, unlimited = await active_plan(session, settings, user_id)
-    if unlimited:
-        raise HTTPException(409, "У тебя уже есть доступ без ограничений")
+    # Existing users retain unlimited minutes and questions, but may still
+    # purchase premium study tools that are tied to the actual plan.
+    if unlimited and quote is not None:
+        raise HTTPException(409, "У тебя уже есть безлимитные минуты на обработку")
     if quote:
         check_ready(quote)
         if not offer(quote, settings).single_available:
@@ -380,6 +390,13 @@ async def create_order(
     return await refresh_payment(session, settings, user_id, payment.id)
 
 
+def simulate_outcome(outcome: str) -> SimulatedStatus:
+    """Resolve the requested demo outcome without creating a payment."""
+    if outcome == "success":
+        return "succeeded"
+    return "canceled" if outcome == "cancel" else "failed"
+
+
 def _simulate(payment: Payment, outcome: str | None) -> Confirmation:
     if datetime.now(UTC) - utc(payment.created_at) >= DRAFT_LIFETIME:
         return Confirmation("canceled")
@@ -391,9 +408,10 @@ def _simulate(payment: Payment, outcome: str | None) -> Confirmation:
         return Confirmation("waiting_for_capture")
     if outcome is None:
         return Confirmation("pending")
-    if outcome == "success":
-        return Confirmation("waiting_for_capture" if payment.quote_id else "succeeded")
-    return Confirmation("canceled" if outcome == "cancel" else "failed")
+    status = simulate_outcome(outcome)
+    if status == "succeeded" and payment.quote_id:
+        return Confirmation("waiting_for_capture")
+    return Confirmation(status)
 
 
 def _close_lecture(session: AsyncSession, lecture: AudioFile, *, paid: bool) -> None:

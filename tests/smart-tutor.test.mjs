@@ -29,3 +29,18 @@ test("source links preserve a real zero or fractional second and reject invalid 
     assert.equal(studyRoute(sourceURL({ lecture_id: id, start })).time, undefined);
   }
 });
+
+test("Ссылки на текст передают только позицию в UTF-16 и длину цитаты", () => {
+  const source = { lecture_id: id, start: null, quote: "📚 Пример" };
+  const route = "#study/lecture/" + id + "/transcript";
+  assert.equal(sourceURL({ ...source, offset: 0 }), route + "?offset=0&length=9");
+  assert.equal(sourceURL({ ...source, offset: 250 }), route + "?offset=250&length=9");
+  for (const offset of [0, 250, 595000]) {
+    assert.deepEqual(studyRoute(sourceURL({ ...source, offset })), {
+      page: "lecture", id, tab: "transcript", offset, length: 9,
+    });
+  }
+  assert.equal(sourceURL({ ...source, offset: -1 }), route);
+  assert.equal(sourceURL(source), route);
+  assert.equal(sourceURL({ ...source, start: 5, offset: 0 }), route + "?t=5");
+});

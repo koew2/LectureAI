@@ -103,12 +103,13 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     const home = page === "home";
     const detail = page === "lecture";
     const showList = Object.hasOwn(titles, page);
-    const title = home && user.username ? "Привет, " + user.username + "!" : pages[page] || "Лекция";
-    document.title = (pages[page] || "Лекция") + " — LectureAI";
-    el("study-title").textContent = title;
+    const pageName = page === "billing" ? el("billing-link").querySelector("span").textContent
+      : pages[page] || "Лекция";
+    document.title = pageName + " — LectureAI";
+    el("study-title").textContent = home && user.username ? "Привет, " + user.username + "!" : pageName;
     el("back-library").hidden = !detail;
     el("study-title").hidden = detail;
-    el("study-current").textContent = pages[page] || "Лекция";
+    el("study-current").textContent = pageName;
     for (const link of links.querySelectorAll("a")) {
       const match = link.hash === "#study/" + (detail ? studyRoute(back).page : page);
       if (match) link.setAttribute("aria-current", "page");
@@ -119,7 +120,7 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
     el("subject-panel").hidden = !home && page !== "subjects";
     el("library-panel").hidden = !showList;
     el("upload-panel").hidden = page !== "upload";
-    uploadPage(user.user_id, page === "upload");
+    uploadPage(user.user_id, page === "upload", next.source);
     el("library-title").textContent = titles[page] || "";
     el("library-filters").hidden = el("reload-list").hidden = home;
     el("all-lectures").hidden = !home;
@@ -175,9 +176,12 @@ export function createCabinet({ api, json, open, clear, lectureName, statusBadge
       home: "На главную", notes: "К конспектам", tests: "К тестам", cards: "К карточкам", stats: "К статистике",
       smart: "К обучению",
     })[from] || "К лекциям";
+    const target = studyRoute(location.hash);
     let hash = "#study/lecture/" + id + "/" + tab;
     if (time != null) hash += "?t=" + time;
-    else if (location.hash.startsWith(hash + "?find=")) hash = location.hash;
+    else if (target.id === id && target.tab === tab && target.offset != null) {
+      hash += "?offset=" + target.offset + "&length=" + target.length;
+    } else if (location.hash.startsWith(hash + "?find=")) hash = location.hash;
     const state = { studyList: back, owner: user.user_id };
     if (location.hash !== hash) history.pushState(state, "", hash);
     else history.replaceState(state, "", hash);

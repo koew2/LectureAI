@@ -1,6 +1,5 @@
 """Owner-only documents, edited notes, translations and flashcard exports."""
 
-from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -101,15 +100,16 @@ async def _saved(
 async def save_notes(
     file_id: UUID, body: EditRequest, user: CurrentUser, session: SessionDep
 ) -> MaterialNotes:
-    lecture, summary, edit, notes = await _saved(session, user.id, file_id, body.version, lock=True)
+    _, summary, edit, notes = await _saved(session, user.id, file_id, body.version, lock=True)
     if body.text == notes.text:
         return notes
     if not edit:
         edit = MaterialEdit(file_id=file_id)
         session.add(edit)
     edit.text = body.text
+    # AudioFile.updated_at marks processing for Telegram and legacy review schedules.
+    # An edit has its own version and must not look like a newly processed lecture.
     edit.version = uuid4()
-    lecture.updated_at = datetime.now(UTC)
     result = material_notes(summary, edit)
     await session.commit()
     return result

@@ -57,13 +57,54 @@
 }
 .note-copy > * { margin-block: 0 .75rem; }
 #summary-content .note-copy > :first-child { margin-top: 0; }
-.note-copy mark {
-  background: var(--marker);
-  color: var(--on-marker);
+.note-copy mark, .note-table mark {
+  background: var(--marker, var(--accent-surface));
+  color: var(--on-marker, var(--accent-ink));
   border-radius: .2em;
   box-decoration-break: clone;
 }
-.note-copy mark.note-hit, #key-points mark.note-hit { background: var(--accent); color: var(--on-accent); }
+.note-copy mark.note-hit, .note-table mark.note-hit, #key-points mark.note-hit {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.note-table-scroll {
+  min-width: 0;
+  max-width: 100%;
+  margin-block: .8rem 1rem;
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: .8rem;
+  background: var(--surface);
+}
+.note-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  color: var(--ink);
+  font-size: .94rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.note-table :is(th, td) {
+  min-width: 6rem;
+  padding: .68rem .9rem;
+  vertical-align: top;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.note-table th { background: var(--accent-surface); color: var(--accent-ink); font-weight: 650; }
+.note-table td { border-top: 1px solid var(--rule); }
+.note-table tbody tr:nth-child(even) { background: var(--wash); }
+.note-table .note-align-left { text-align: left; }
+.note-table .note-align-center { text-align: center; }
+.note-table .note-align-right { text-align: right; }
+.note-table tr:is(.note-reading, .note-target) > * { background: var(--accent-surface); }
+.note-table tr:is(.note-reading, .note-target) > :first-child { box-shadow: inset .2rem 0 var(--accent); }
+@media (max-width: 600px) {
+  .note-table { font-size: .875rem; }
+  .note-table :is(th, td) { min-width: 4.7rem; padding: .6rem; }
+}
 .note-editor { display: grid; gap: .75rem; }
 .note-editor textarea {
   display: block;

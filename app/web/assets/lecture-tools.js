@@ -3,6 +3,8 @@ const names = typeof Intl.DisplayNames === "function"
 
 export function languageName(code) {
   if (code === "auto") return "Определить автоматически";
+  if (code === "ba") return "Башкирский";
+  if (code === "bo") return "Тибетский";
   const name = names?.of(code) || code;
   return name[0].toLocaleUpperCase("ru") + name.slice(1);
 }

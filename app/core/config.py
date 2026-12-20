@@ -1,5 +1,6 @@
 """Validated configuration; credentials are supplied by the environment."""
 
+import re
 from functools import lru_cache
 from ipaddress import ip_address
 from pathlib import Path
@@ -43,6 +44,8 @@ class Settings(BaseSettings):
     trial_global_per_hour: int = Field(default=40, ge=1, le=10000)
     trial_max_active: int = Field(default=100, ge=1, le=10000)
     billing_mode: Literal["off", "demo", "yookassa_test"] = "off"
+    billing_demo_url: str = ""
+    billing_main_url: str = ""
     billing_preserve_existing: bool = True
     billing_free_minutes: int = Field(default=30, ge=1, le=100000)
     billing_student_minutes: int = Field(default=900, ge=1, le=100000)
@@ -88,6 +91,10 @@ class Settings(BaseSettings):
     lecture_watch_interval_seconds: int = Field(default=30, ge=1, le=3600)
     lecture_recovery_limit: int = Field(default=6, ge=1, le=50)
 
+    @property
+    def plans_visible(self) -> bool:
+        return self.billing_mode != "off" or bool(self.billing_demo_url)
+
     @model_validator(mode="after")
     def check_sandbox(self) -> "Settings":
         if self.billing_mode == "off":
@@ -114,6 +121,53 @@ class Settings(BaseSettings):
             ):
                 raise ValueError("Configure a test shop, its test key and a return URL")
         return self
+
+    @field_validator("billing_demo_url", "billing_main_url")
+    @classmethod
+    def validate_billing_origin(cls, value: str) -> str:
+        """Only publish a configured web origin, never a path or a redirect URL."""
+        if not value:
+            return ""
+        error = "Expected an HTTPS origin or a loopback HTTP origin"
+        url = urlsplit(value)
+        host = url.hostname
+        if (
+            not host
+            or url.scheme not in {"http", "https"}
+            or url.path not in ("", "/")
+            or not value.isascii()
+            or not value.isprintable()
+            or any(c in value for c in " %?#\\")
+            or url.port == 0
+        ):
+            raise ValueError(error)
+        try:
+            address = ip_address(host)
+        except ValueError:
+            # Browsers may reinterpret short, hex or octal numeric hosts as IPv4.
+            labels = host.split(".")
+            label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+            if (
+                len(host) > 253
+                or re.fullmatch(r"[0-9]+|0x[0-9a-f]*", labels[-1])
+                or any(not re.fullmatch(label, part) for part in labels)
+            ):
+                raise ValueError(error) from None
+            local = host == "localhost"
+            canonical_host = host
+        else:
+            local = address.is_loopback
+            canonical_host = str(address)
+            if address.version == 6:
+                host = f"[{host}]"
+                canonical_host = f"[{address}]"
+        # Reconstruct the authority to reject credentials and ambiguous port syntax.
+        authority = f"{host}:{url.port}" if url.port is not None else host
+        if url.netloc.lower() != authority or (url.scheme == "http" and not local):
+            raise ValueError(error)
+        default = 443 if url.scheme == "https" else 80
+        port = "" if url.port in (None, default) else f":{url.port}"
+        return f"{url.scheme}://{canonical_host}{port}"
 
     @field_validator("telegram_public_url")
     @classmethod

@@ -59,6 +59,28 @@ async def seed(factory: Factory, settings: Settings, count: int = 2) -> dict:
         return {"subject_id": str(subject.id), "lecture_ids": ids}
 
 
+async def test_tutor_picker_hides_legacy_lectures_without_a_transcript(
+    client: AsyncClient, auth_headers: dict, settings: Settings, factory: Factory
+) -> None:
+    data = await seed(factory, settings)
+    async with factory.begin() as session:
+        uid = await session.scalar(select(User.id).where(User.email == "student@example.com"))
+        session.add(
+            AudioFile(
+                user_id=uid,
+                filename="Земля — только конспект.wav",
+                status=LectureStatus.completed,
+                file_path="legacy.wav",
+            )
+        )
+    path = "/api/v1/lectures"
+    original = await client.get(path, headers=auth_headers, params={"completed_only": "true"})
+    assert len(original.json()) == 3
+    for query in ("", "Земля"):
+        r = await client.get(path, headers=auth_headers, params={"tutor_only": "true", "q": query})
+        assert {row["id"] for row in r.json()} == set(data["lecture_ids"])
+
+
 def payload(version: int = 0) -> dict:
     return {"request_id": str(uuid4()), "version": version, "question": QUESTION}
 
@@ -181,6 +203,30 @@ async def test_failures_without_sources_are_free_and_old_transcripts_use_text(
     async with factory() as session:
         states = (await session.scalars(select(SandboxQuestion.state))).all()
         assert states.count("charged") == 1 and states.count("released") == 6
+
+
+async def test_document_quote_opens_in_original_text_after_reloading_history(
+    client: AsyncClient, auth_headers: dict, settings: Settings, factory: Factory, ai: AsyncMock
+) -> None:
+    data = await seed(factory, settings, 1)
+    text = "  📚 Введение в курс. " * 700 + FACT
+    async with factory.begin() as session:
+        lecture = await session.scalar(select(AudioFile))
+        lecture.source_kind = "document"
+        lecture.duration = None
+        original = await session.scalar(select(Transcription))
+        original.raw_text = original.clean_text = text
+    path = await create(
+        client, auth_headers, {"scope": "selected", "lecture_ids": data["lecture_ids"]}
+    )
+    answer = await client.post(path + "/ask", headers=auth_headers, json=payload())
+    assert answer.status_code == 200
+    source = answer.json()["sources"][0]
+    assert source["start"] is None and source["offset"] > 0
+    assert FACT in source["quote"]
+    assert text.encode("utf-16-le")[source["offset"] * 2 :].decode("utf-16-le") == source["quote"]
+    history = (await client.get(path, headers=auth_headers)).json()
+    assert history["turns"][0]["sources"] == [source]
 
 
 async def test_internal_indices_get_one_retry_under_same_reservation(

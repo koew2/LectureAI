@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import vm from "node:vm";
-import { frameLimit, photoMoment, wavFile } from "../app/web/assets/material-recorder.js";
+import { createRecorder, frameLimit, photoMoment, wavFile } from "../app/web/assets/material-recorder.js";
 
 // Exercise the very same AudioWorklet class with fixed device rates and native block sizes.
 function capture(sampleRate, seconds, signal) {
@@ -75,4 +75,99 @@ test("Продолжение после перерыва и смены микр�
   assert.equal(pcm.status, 0, pcm.stderr?.toString());
   assert.deepEqual(pcm.stdout, input.subarray(44));
   assert.equal(photoMoment(pcm.stdout.length / 2), 2);
+});
+
+test("При сбое IndexedDB диктофон восстанавливает запись и фото только владельцу", async t => {
+  const picture = new File(["photo"], "Доска.jpg");
+  const chunk = new Blob([new Int16Array([12, 34, 56])]);
+  // Simulate first a quota error, then a refusal to open, then a storage recovery.
+  let blocked = false, writable = false;
+  let entries = new Map([[0, [{ seconds: 0, file: picture }]], [1, chunk]]);
+  const db = {
+    close() {},
+    transaction(_, mode) {
+      const staged = new Map(entries);
+      const tx = {
+        error: new Error("quota"),
+        objectStore: () => ({
+          getAll: () => ({ result: [...staged.values()] }),
+          put(value, [, key]) { staged.set(key, value); return {}; },
+          delete() { staged.clear(); return {}; },
+        }),
+      };
+      queueMicrotask(() => {
+        if (mode === "readwrite" && !writable) return tx.onabort();
+        entries = staged;
+        tx.oncomplete();
+      });
+      return tx;
+    },
+  };
+  function element() {
+    return {
+      dataset: {},
+      append() {}, replaceChildren() {}, setAttribute() {}, addEventListener() {},
+      querySelectorAll: () => [], pause() {}, load() {},
+      hasAttribute(name) { return name in this; },
+      removeAttribute(name) { delete this[name]; },
+      getContext: () => ({ clearRect() {}, fillRect() {} }),
+    };
+  }
+  const globals = {
+    window: new EventTarget(),
+    document: { createElement: element },
+    getComputedStyle: () => ({ color: "black" }),
+    IDBKeyRange: { bound: () => ({}) },
+    indexedDB: {
+      open() {
+        if (blocked) throw new Error("unavailable");
+        const request = { result: db };
+        queueMicrotask(() => request.onsuccess());
+        return request;
+      },
+    },
+  };
+  for (const [name, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true });
+    t.after(() => previous ? Object.defineProperty(globalThis, name, previous) : delete globalThis[name]);
+  }
+
+  let file, published = false;
+  const recorder = createRecorder({
+    root: element(),
+    onReady(value) { file = value; },
+    onClear() { file = null; },
+    onError: assert.fail,
+    hasLecture: async () => published,
+  });
+  const params = { userId: "owner", photosEnabled: true, maxSeconds: 100, maxBytes: 64000 };
+  await recorder.open(params);
+  const original = await file.arrayBuffer();
+  const quote = { id: "0506e5cb-17de-46ac-bf9f-6bed5687ba0f", minutes: 1 };
+  const saving = recorder.submit(draft => draft.remember(quote, true));
+  blocked = true;
+  await recorder.open({ ...params, userId: "another" });
+  await saving;
+  assert.equal(recorder.hasDraft, false);
+  assert.equal(file, null);
+  await recorder.open(params);
+  assert.deepEqual(await file.arrayBuffer(), original);
+  assert.equal(await recorder.photos[0].file.text(), "photo");
+  let receipt;
+  await recorder.submit(async draft => { receipt = draft.receipt; });
+  assert.equal(receipt.id, quote.id);
+  assert.equal(receipt.photosSent, true);
+  blocked = false;
+  writable = true;
+  await recorder.open(params);
+  assert.equal(entries.get(-1).id, quote.id);
+  assert.equal(entries.get(0)[0].file.name, "Доска.jpg");
+  assert.deepEqual(await entries.get(1).arrayBuffer(), await chunk.arrayBuffer());
+  published = true;
+  await recorder.open(params);
+  assert.equal(recorder.hasDraft, false);
+  assert.equal(recorder.photos.length, 0);
+  assert.equal(entries.size, 0);
+  recorder.close();
 });

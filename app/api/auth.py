@@ -24,6 +24,7 @@ from app.api.deps import (
     DOCS_COOKIE,
     SessionDep,
     SettingsDep,
+    cookie_name,
     cookie_user,
     is_admin,
     unauthorized,
@@ -97,17 +98,18 @@ def issue_tokens(
     refresh, expires_at, token_id = create_token(user.id, "refresh", settings)
     session.add(RefreshSession(id=token_id, user_id=user.id, expires_at=expires_at))
     admin = is_admin(user, settings)
+    docs_cookie = cookie_name(DOCS_COOKIE, settings)
     if admin:
         docs_token, _, _ = create_token(user.id, "docs", settings, jti=token_id)
         response.set_cookie(
-            DOCS_COOKIE,
+            docs_cookie,
             docs_token,
             httponly=True,
             secure=secure,
             samesite="strict",
         )
     else:
-        response.delete_cookie(DOCS_COOKIE, httponly=True, secure=secure, samesite="strict")
+        response.delete_cookie(docs_cookie, httponly=True, secure=secure, samesite="strict")
     return TokenPair(
         access_token=access,
         refresh_token=refresh,
@@ -269,10 +271,15 @@ async def login(
         refresh, expires_at, token_id = create_token(user.id, "refresh", settings)
         session.add(RefreshSession(id=token_id, user_id=user.id, expires_at=expires_at))
         response.set_cookie(
-            BROWSER_COOKIE, refresh, httponly=True, secure=secure, samesite="strict"
+            cookie_name(BROWSER_COOKIE, settings),
+            refresh,
+            httponly=True,
+            secure=secure,
+            samesite="strict",
         )
-        if DOCS_COOKIE in request.cookies:
-            response.delete_cookie(DOCS_COOKIE, httponly=True, secure=secure, samesite="strict")
+        docs_cookie = cookie_name(DOCS_COOKIE, settings)
+        if docs_cookie in request.cookies:
+            response.delete_cookie(docs_cookie, httponly=True, secure=secure, samesite="strict")
         pair = browser_access(user, settings)
     else:
         pair = issue_tokens(user, session, settings, response, secure=secure)
@@ -344,7 +351,8 @@ async def logout(
     """Revoke a refresh token or, with X-EduFlow-Browser: 1 and no body, the web session."""
     if body is None and not browser_request(request):
         raise unauthorized()
-    value = request.cookies.get(BROWSER_COOKIE, "") if body is None else body.refresh_token
+    browser_cookie = cookie_name(BROWSER_COOKIE, settings)
+    value = request.cookies.get(browser_cookie, "") if body is None else body.refresh_token
     try:
         claims = decode_token(value, "refresh", settings)
     except (jwt.InvalidTokenError, ValidationError, ValueError) as exc:
@@ -360,9 +368,12 @@ async def logout(
     response = Response(status_code=204)
     if body is None:
         response.delete_cookie(
-            BROWSER_COOKIE, httponly=True, secure=request.url.scheme == "https", samesite="strict"
+            browser_cookie, httponly=True, secure=request.url.scheme == "https", samesite="strict"
         )
     response.delete_cookie(
-        DOCS_COOKIE, httponly=True, secure=request.url.scheme == "https", samesite="strict"
+        cookie_name(DOCS_COOKIE, settings),
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="strict",
     )
     return response

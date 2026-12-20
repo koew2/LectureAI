@@ -8,11 +8,13 @@ from uuid import UUID, uuid4
 import pytest
 from httpx import AsyncClient, Response
 from pydantic import SecretStr, ValidationError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.billing_models import SandboxAccount
 from app.checkout_models import Payment, Quote
 from app.core.config import Settings
-from app.models import AudioFile
+from app.models import AudioFile, User
 from app.services.ai import AIUnavailable
 from app.services.checkout import reconcile_payments
 from app.services.processing import process_lecture
@@ -146,6 +148,88 @@ async def test_no_client_price_override_no_cross_account_payment_or_start(
         assert response.status_code == 404
     assert await _upload(demo) != file_id
     queue.assert_not_called()
+
+
+@pytest.mark.parametrize("plan", ["student", "pro"])
+async def test_existing_students_can_buy_tools_without_losing_unmetered_access(
+    demo: AsyncClient,
+    factory: Factory,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    plan: str,
+) -> None:
+    async with factory.begin() as session:
+        owner = await session.scalar(select(User.id))
+        session.add(SandboxAccount(user_id=owner, existing=True))
+
+    account = await _account(demo)
+    assert account["unlimited"] and account["plan"] == "free"
+    assert not (await demo.get("/api/v1/exams")).json()["can_create"]
+    file_id = await _upload(demo)
+    assert (await _buy(demo, file_id)).status_code == 409
+    prices = (await demo.get(f"{API}/plans")).json()["plans"]
+    price = next(p["price"] for p in prices if p["id"] == plan)
+    for kind in ("activate", "renew"):
+        order = await demo.post(
+            f"{API}/payments", json={"product": plan, "price": price, "request_id": str(uuid4())}
+        )
+        assert order.status_code == 200
+        assert await _confirm(demo, order.json()["id"]) == "succeeded"
+        account = await _account(demo)
+        assert account["unlimited"] and account["plan"] == plan
+        assert account["history"][0]["kind"] == kind
+        assert (await demo.get("/api/v1/exams")).json()["can_create"] == (plan == "pro")
+
+    assert (await _buy(demo, file_id)).status_code == 409
+    assert (await demo.post(f"{API}/quotes/{file_id}/start")).status_code == 202
+    await _work(factory, settings, file_id)
+    monkeypatch.setattr("app.api.lectures.AIService.answer_question", AsyncMock(return_value="OK"))
+    assert (
+        await demo.post(f"{FILES}/{file_id}/chat", json={"question": "Что?"})
+    ).status_code == 200
+    current = await _account(demo)
+    assert current["questions_available"] == current["questions_limit"]
+    assert [entry["kind"] for entry in current["history"]] == ["renew", "activate"]
+    expiry = datetime.fromisoformat(current["period_end"])
+    monkeypatch.setattr("app.services.billing._now", lambda: expiry)
+    expired = await _account(demo)
+    assert expired["unlimited"] and expired["plan"] == "free"
+    assert not (await demo.get("/api/v1/exams")).json()["can_create"]
+
+
+async def test_material_priority_tracks_the_active_plan_on_upload_and_retry(
+    demo: AsyncClient,
+    factory: Factory,
+    settings: Settings,
+    queue: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order = await demo.post(
+        f"{API}/payments",
+        json={"product": "pro", "price": settings.billing_pro_price, "request_id": str(uuid4())},
+    )
+    assert await _confirm(demo, order.json()["id"]) == "succeeded"
+    uploaded = await demo.post(
+        "/api/v1/materials/upload", files={"file": ("notes.txt", b"One day is 24 hours.")}
+    )
+    assert uploaded.status_code == 202
+    file_id = UUID(uploaded.json()["id"])
+    queue.assert_called_once_with(file_id, priority=True)
+
+    ai = Mock()
+    ai.generate_notes = AsyncMock(return_value=study_notes())
+    await process_lecture(file_id, factory, Mock(), ai, settings)
+    queue.reset_mock()
+    assert (await demo.post(f"{FILES}/{file_id}/retry", json={})).status_code == 202
+    queue.assert_called_once_with(file_id, priority=True)
+
+    await process_lecture(file_id, factory, Mock(), ai, settings)
+    expiry = datetime.fromisoformat((await _account(demo))["period_end"])
+    monkeypatch.setattr("app.services.billing._now", lambda: expiry)
+    queue.reset_mock()
+    assert (await demo.post(f"{FILES}/{file_id}/retry", json={})).status_code == 202
+    queue.assert_called_once_with(file_id)
+    assert [entry["kind"] for entry in (await _account(demo))["history"]] == ["activate"]
 
 
 async def test_balance_stays_readable_when_rate_limiter_is_down(

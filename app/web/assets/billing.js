@@ -1,7 +1,7 @@
 import { attemptId, button, durationLabel, node } from "./study-tools.js";
+import { amount, demoLink, openPreview, planNames as titles, previewProduct, renderPlans } from "./pricing.js";
 
 const el = (id) => document.getElementById(id);
-const titles = { free: "Free", student: "Student", pro: "Pro", single: "Одна лекция" };
 const outcomes = {
   pending: "Ожидает подтверждения", authorized: "Сумма зарезервирована",
   capturing: "Подтверждаем списание", canceling: "Снимаем резерв",
@@ -9,7 +9,6 @@ const outcomes = {
 };
 const date = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "short" });
 const when = (value) => date.format(new Date(value));
-const amount = (price) => price.toLocaleString("ru-RU") + " ₽";
 const minutes = (value) => value.toLocaleString("ru-RU") + " мин";
 const primary = "button primary small";
 const billingHash = "#study/billing";
@@ -87,7 +86,8 @@ function renderBalance(account) {
   const panel = el("billing-balance");
   panel.replaceChildren(node("h2", title));
   if (unlimited) {
-    panel.append(node("p", "Для твоего аккаунта сохранён доступ без ограничений."));
+    panel.append(node("p", "Минуты и вопросы остаются безлимитными на любом тарифе."));
+    if (plan !== "free") panel.append(node("p", "Функции " + title + " доступны до " + until + "."));
     return;
   }
   const foot = plan === "free" ? "Минуты обновятся " + until + "." :
@@ -135,6 +135,8 @@ export function createBilling({ request, api, json, showAuth, openLecture }) {
   let previewPlan;
   let pendingId;
   let poll;
+  let loadingPlans;
+  let sessionReady = false;
 
   function choose(plan) {
     if (!user) {
@@ -146,7 +148,8 @@ export function createBilling({ request, api, json, showAuth, openLecture }) {
     const renew = account.plan === plan.id;
     view(renew ? "Продлить " + titles[plan.id] : "Тариф " + titles[plan.id],
       node("strong", amount(plan.price) + " за месяц"),
-      node("p", renew ? "Срок продлится на месяц с " + when(account.period_end) +
+      node("p", account.unlimited ? "Дополнительные функции на месяц. Твой безлимит минут и вопросов сохранится."
+        : renew ? "Срок продлится на месяц с " + when(account.period_end) +
         ". К остатку сразу добавим " + minutes(plan.minutes) + "." :
         "После оплаты доступны " + minutes(plan.minutes) +
         " на месяц. Вопросов в день — " + plan.questions + "."),
@@ -155,56 +158,34 @@ export function createBilling({ request, api, json, showAuth, openLecture }) {
     );
   }
 
-  function plans(target, personal) {
-    const list = el(target);
-    list.replaceChildren();
-    const pending = personal && account.payments.some((p) => p.status === "pending");
-    const current = personal && account.plan;
-    const allExtras = catalog.plans.every((plan) => plan.extras);
-    list.append(node("p", "Все тарифы включают расшифровку, конспект и карточки с интервальным повторением" +
-      (allExtras ? ", а также тесты и экспорт в PDF и Word." : ".")));
-    for (const plan of catalog.plans) {
-      const { id, price, questions, priority, extras } = plan;
-      const line = node("div", undefined, "billing-plan");
-      const name = node("h3", titles[id]);
-      name.dataset.product = id;
-      const features = node("div");
-      const labels = [];
-      if (!allExtras && extras) labels.push("PDF, Word и тесты");
-      if (priority) labels.push("Приоритет в очереди");
-      labels.push(id === "free" ? "3 документа в месяц" : "Документы, фото, карты и перевод");
-      if (id === "pro") labels.push("Озвучивание конспекта");
-      if (plan.exams) labels.push("Подготовка к экзамену");
-      if (plan.course_tutor) labels.push("Тьютор по предмету");
-      if (plan.personal_plan) labels.push("Персональный план");
-      if (plan.oral_limit === null) labels.push("Устный экзамен без ограничений");
-      else if (plan.oral_limit) labels.push("Устный экзамен · попыток " + plan.oral_limit +
-        (id === "free" ? " за всё время" : " в месяц"));
-      features.append(node("strong", durationLabel(plan.minutes * 60) + " аудио"),
-        node("small", "Вопросов в день — " + questions));
-      for (const feature of labels) features.append(node("small", feature));
-      const cost = node("div", amount(price), "billing-cost");
-      cost.append(node("small", "в месяц"));
-      line.append(name, features, cost);
-      if (personal && account.unlimited) line.append(node("small", "Без ограничений"));
-      else if (personal && id === "free") line.append(node("small", current === id ? "Твой тариф" : "После окончания"));
-      else if (personal && current !== "free" && current !== id) line.append(node("small", "После " + when(account.period_end)));
-      else if (pending) line.append(node("small", "Ожидаем оплату"));
-      else {
-        const label = id === "free" ? "Начать бесплатно" :
-          (id === current ? "Продлить " : "Выбрать ") + titles[id];
-        line.append(button(label, () => choose(plan), id === current ? primary : undefined));
-      }
-      list.append(line);
+  function planAction(plan, personal) {
+    const { id } = plan;
+    if (catalog.demo_url || (!personal && catalog.mode === "demo" && catalog.main_url)) {
+      if (id !== "free") return demoLink(catalog, plan);
+      return link(personal ? "Загрузить материал" : "Начать с пробы",
+        personal ? "#study/upload" : "#workspace", "button outline small");
     }
-    if (personal && account.unlimited) return;
-    const one = node("div", undefined, "billing-single");
-    const intro = node("div");
-    intro.append(node("h3", "Одна лекция за " + amount(catalog.single_price)),
-      node("span", "До " + minutes(catalog.single_max_minutes) + " без подписки. Списание после готовности."));
-    one.append(intro, personal ? link("Выбрать запись", "#study/upload", primary)
-      : button("Войти и загрузить", () => { selectedPlan = "single"; showAuth(false, "billing"); }, primary));
-    list.append(one);
+    if (id === "single") {
+      if (personal) return link("Выбрать запись", "#study/upload", primary);
+      return button("Войти и загрузить", () => { selectedPlan = id; showAuth(false, "billing"); }, primary);
+    }
+    if (personal) {
+      if (id === "free") return node("small", account.plan === id ? "Твой тариф" : "После окончания подписки");
+      if (account.plan !== "free" && account.plan !== id) {
+        return node("small", "После " + when(account.period_end));
+      }
+      if (account.payments.some(p => p.status === "pending")) return node("small", "Ожидаем оплату");
+    }
+    const current = personal && account.plan === id;
+    const label = id === "free" ? "Начать бесплатно" :
+      (current ? "Продлить " : "Выбрать ") + titles[id];
+    return button(label, () => choose(plan), id === "student" || current ? primary : undefined);
+  }
+
+  function plans(target, personal) {
+    renderPlans(el(target), catalog, (plan) => planAction(plan, personal), {
+      personal, unlimited: personal && !!account?.unlimited,
+    });
   }
 
   function view(title, ...children) {
@@ -283,7 +264,7 @@ export function createBilling({ request, api, json, showAuth, openLecture }) {
     if (lecture && ["authorized", "capturing", "succeeded"].includes(status)) return open(lecture);
     const success = status === "succeeded";
     view(outcomes[status], summary,
-      node("p", success ? "Минуты начислены. Проверь остаток в кабинете." :
+      node("p", success ? "Тариф активирован. Проверь условия в кабинете." :
         status === "canceling" ? "Освобождаем сумму. Дождись подтверждения." :
           "Списания не было. Можешь вернуться к выбору способа оплаты."),
       button("Тариф и баланс", goToBilling, primary),
@@ -357,7 +338,8 @@ export function createBilling({ request, api, json, showAuth, openLecture }) {
   }
 
   async function refresh() {
-    if (!user || !catalog || catalog.mode === "off") return;
+    if (!catalog) return load();
+    if (!user || catalog.mode === "off") return;
     clearTimeout(poll);
     const version = ++pageRevision;
     try {
@@ -377,7 +359,7 @@ export function createBilling({ request, api, json, showAuth, openLecture }) {
       if (previewPlan) {
         const plan = catalog.plans.find((p) => p.id === previewPlan);
         previewPlan = null;
-        if (plan && location.hash === billingHash && !dialog.open && !account.unlimited &&
+        if (plan && location.hash === billingHash && !dialog.open &&
             account.plan === "free" && !account.payments.some((p) => p.status === "pending")) choose(plan);
       }
       const processing = account.payments.some((p) => ["capturing", "canceling"].includes(p.status));
@@ -409,6 +391,7 @@ export function createBilling({ request, api, json, showAuth, openLecture }) {
 
   function session(value) {
     user = value;
+    sessionReady = true;
     account = currentLecture = previewPlan = pendingId = null;
     pageRevision++;
     clearTimeout(poll);
@@ -417,7 +400,8 @@ export function createBilling({ request, api, json, showAuth, openLecture }) {
       "billing-shortcut", "billing-chat", "billing-lecture", "billing-notice", "billing-status"]) el(id).replaceChildren();
     el("billing-shortcut").hidden = el("billing-waiting").hidden = el("billing-resume").hidden = true;
     if (user && catalog && catalog.mode !== "off") el("submit-upload").textContent = "Рассчитать стоимость";
-    if (user && catalog?.mode === "off" && location.hash === billingHash) history.replaceState(null, "", "#study/home");
+    if (user && catalog?.mode === "off" && !catalog.demo_url && location.hash === billingHash) history.replaceState(null, "", "#study/home");
+    if (catalog) showCatalog();
     if (user) void refresh();
   }
 
@@ -439,41 +423,100 @@ export function createBilling({ request, api, json, showAuth, openLecture }) {
         previous?.processing_step !== data.processing_step)) void refresh();
   }
 
-  async function load() {
-    try {
-      catalog = await request("/billing/plans");
-      el("referral-link").hidden = el("billing-invite").hidden = !catalog.referral_bonus_minutes;
-      if (catalog.referral_bonus_minutes) {
-        el("billing-invite").textContent = "Пригласить одногруппника · +" +
-          minutes(catalog.referral_bonus_minutes) + " каждому";
-        const trial = catalog.referral_count_trial ? " Сохранённая проба тоже считается." : " Проба не учитывается.";
-        el("invitation-hint").textContent = "По приглашению вы оба получите по " +
-          minutes(catalog.referral_bonus_minutes) + " после подтверждения почты и первой успешно обработанной лекции." + trial;
-      }
-      if (catalog.mode === "off") {
-        if (user && location.hash === billingHash) location.replace("#study/home");
-        return;
-      }
-      plans("pricing-list", false);
-      for (const id of ["pricing", "pricing-link", "billing-link", "billing-page"]) el(id).hidden = false;
-      const mode = catalog.mode === "demo" ? "Имитация оплаты" : "Тестовый режим ЮKassa";
-      for (const hint of document.querySelectorAll(".billing-hint")) {
-        hint.textContent = mode + ". Настоящие деньги не списываются.";
-      }
-      if (user && !el("upload-language").hidden) el("submit-upload").textContent = "Рассчитать стоимость";
-      if (location.hash === "#pricing" && !user) el("pricing").scrollIntoView();
-      void refresh();
-    } catch {
-      el("billing-status").textContent = "Тарифы временно недоступны. Проверь подключение.";
+  function routePreview() {
+    const preview = el("purchase-preview");
+    const id = previewProduct(location.hash);
+    if (preview.open && preview.dataset.plan !== id) preview.close();
+    if (sessionReady && !preview.open && id && catalog?.mode === "demo") {
+      preview.dataset.plan = id;
+      openPreview(catalog, id, request);
     }
   }
+
+  function showCatalog() {
+    const enabled = catalog.mode !== "off";
+    const visible = enabled || !!catalog.demo_url;
+    for (const id of ["pricing", "pricing-link", "footer-pricing", "billing-link", "billing-page"]) {
+      el(id).hidden = !visible;
+    }
+    const billingTitle = enabled ? "Тариф и баланс" : "Тарифы";
+    el("billing-link").querySelector("span").textContent = billingTitle;
+    el("billing-shortcut").title = billingTitle;
+    el("billing-plans-title").hidden = !enabled;
+    if (user && el("workspace").dataset.page === "billing") {
+      document.title = billingTitle + " — LectureAI";
+      el("study-current").textContent = el("study-title").textContent = billingTitle;
+    }
+    el("pricing-faq").hidden = !visible;
+    el("trial-pricing").hidden = !visible || !!user;
+    el("demo-banner").hidden = catalog.mode !== "demo" || !catalog.main_url;
+    el("demo-auth").hidden = !catalog.test_mail;
+    if (catalog.main_url) el("demo-return").href = catalog.main_url + "/";
+    el("billing-reload").hidden = el("history-title").hidden = el("billing-history").hidden = !enabled;
+    el("referral-link").hidden = el("billing-invite").hidden = !catalog.referral_bonus_minutes;
+    el("pricing-retry").hidden = true;
+    if (!visible) {
+      if (user && location.hash === billingHash) location.replace("#study/home");
+      return;
+    }
+    if (catalog.referral_bonus_minutes) {
+      el("billing-invite").textContent = "Пригласить одногруппника · +" +
+        minutes(catalog.referral_bonus_minutes) + " каждому";
+      const trial = catalog.referral_count_trial ? " Сохранённая проба тоже считается." : " Проба не учитывается.";
+      el("invitation-hint").textContent = "По приглашению вы оба получите по " +
+        minutes(catalog.referral_bonus_minutes) + " после подтверждения почты и первой успешно обработанной лекции." + trial;
+    }
+    const hint = catalog.demo_url
+      ? "Это условия демо. На основном сайте оплата пока отключена. Попробуй покупку на отдельном стенде без карты и списаний."
+      : catalog.mode === "demo" ? "Демонстрационная оплата. Настоящие деньги не списываются."
+      : "Тестовый режим ЮKassa. Используй тестовые данные.";
+    for (const note of document.querySelectorAll(".billing-hint")) note.textContent = hint;
+    if (!el("pricing-list").childElementCount) plans("pricing-list", false);
+    if (user && !enabled) {
+      plans("billing-plans", true);
+      el("billing-shortcut").textContent = "Сравнить тарифы";
+      el("billing-shortcut").hidden = false;
+    }
+    if (user && enabled && !el("upload-language").hidden) el("submit-upload").textContent = "Рассчитать стоимость";
+    document.dispatchEvent(new Event("landing-layout"));
+    routePreview();
+  }
+
+  function load() {
+    if (loadingPlans) return loadingPlans;
+    el("pricing-retry").disabled = true;
+    const pending = request("/billing/plans")
+      .then(result => {
+        catalog = result;
+        el("billing-status").textContent = "";
+        showCatalog();
+        return refresh();
+      })
+      .catch(() => {
+        const problem = "Не удалось загрузить тарифы. Проверь подключение и повтори запрос.";
+        el("billing-status").textContent = el("pricing-message").textContent = problem;
+        for (const id of ["pricing", "pricing-link", "billing-page", "billing-link", "pricing-retry", "billing-reload"]) {
+          el(id).hidden = false;
+        }
+        el("history-title").hidden = true;
+        document.dispatchEvent(new Event("landing-layout"));
+      })
+      .finally(() => {
+        loadingPlans = null;
+        el("pricing-retry").disabled = false;
+      });
+    loadingPlans = pending;
+    return pending;
+  }
   void load();
+  el("pricing-retry").addEventListener("click", load);
   el("billing-reload").addEventListener("click", refresh);
   el("billing-close").addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => { step++; pendingId = null; });
   window.addEventListener("hashchange", () => {
+    routePreview();
     if (location.hash !== billingHash) return;
-    if (catalog?.mode === "off") location.replace("#study/home");
+    if (catalog?.mode === "off" && !catalog.demo_url) location.replace("#study/home");
     else void refresh();
   });
   window.addEventListener("online", () => catalog ? refresh() : load());

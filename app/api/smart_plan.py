@@ -27,7 +27,7 @@ async def _access(
             403,
             {
                 "min_plan": settings.smart_plan_min_plan,
-                "plans_enabled": settings.billing_mode != "off",
+                "plans_enabled": settings.plans_visible,
             },
         )
 

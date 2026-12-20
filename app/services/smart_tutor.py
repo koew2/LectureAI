@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.models import AudioFile, LectureStatus, Transcription
 from app.services.ai import AIService, AITruncated, AIUnavailable, _context_ranges, _terms
-from app.services.smart_ai import has_reference, remove_labels
+from app.services.smart_ai import has_reference, remove_labels, text_offset
 from app.smart_tutor_models import TutorThread, TutorTurn
 
 INSUFFICIENT = (
@@ -34,6 +34,7 @@ class Source(BaseModel):
     title: str
     start: float | None
     quote: str
+    offset: int | None = None
 
 
 class TutorReply(BaseModel):
@@ -203,10 +204,10 @@ async def retrieve(
 
 async def visible_sources(
     session: AsyncSession, thread: TutorThread, sources: list[Source]
-) -> set[Source]:
-    """Recheck stored evidence after folder changes, retries or retranscription."""
+) -> dict[Source, Source]:
+    """Recheck evidence and locate text-only citations, including previously saved ones."""
     if not sources:
-        return set()
+        return {}
     rows = await session.stream(
         select(
             Transcription.id,
@@ -219,13 +220,17 @@ async def visible_sources(
         .where(*_conditions(thread), Transcription.id.in_({s.transcript_id for s in sources}))
         .execution_options(yield_per=4)
     )
-    valid = set()
+    valid: dict[Source, Source] = {}
     async for tid, file_id, duration, cues, text in rows:
         wanted = [s for s in sources if s.transcript_id == tid and s.lecture_id == file_id]
         for start, passage in _passages(cues, duration, text):
             for source in wanted:
                 if start == source.start and source.quote in passage:
-                    valid.add(source)
+                    if cues:
+                        valid[source] = source
+                    else:
+                        offset = text_offset(text, source.quote)
+                        valid[source] = source.model_copy(update={"offset": offset})
     return valid
 
 

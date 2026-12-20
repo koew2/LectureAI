@@ -97,4 +97,6 @@ test("Названия языков и автоматического режим
   assert.equal(languageName("auto"), "Определить автоматически");
   assert.equal(languageName("ru"), "Русский");
   assert.equal(languageName("en"), "Английский");
+  assert.equal(languageName("ba"), "Башкирский");
+  assert.equal(languageName("bo"), "Тибетский");
 });

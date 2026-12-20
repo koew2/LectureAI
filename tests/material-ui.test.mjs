@@ -1,11 +1,65 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { locatePhoto, sendPhoto } from "../app/web/assets/material-moments.js";
-import { sendRecording } from "../app/web/assets/material-upload.js";
+import { createMaterialUpload, sendRecording } from "../app/web/assets/material-upload.js";
 import { playingCue } from "../app/web/assets/player.js";
 import { studyRoute } from "../app/web/assets/study-tools.js";
 
 const id = "619d170c-72fc-4221-8c47-59b77fb69e27";
+
+test("Ручной выбор источника переживает перезагрузку и сохраняет предмет даже без сети", () => {
+  const { document, location, history } = globalThis;
+  const choices = ["audio", "recorder", "document", "photo"].map(kind => ({
+    dataset: { kind },
+    setAttribute(name, value) { this[name] = value; },
+    addEventListener(name, callback) { this[name] = callback; },
+  }));
+  const state = { owner: id };
+  const writes = [];
+  const subject = { addEventListener(name, callback) { this[name] = callback; } };
+  const chooseSubject = value => subject.change({ currentTarget: { value } });
+  globalThis.document = {
+    getElementById: key => key === "upload-subject" ? subject :
+      { querySelectorAll: () => choices, querySelector: () => ({}) },
+  };
+  globalThis.location = { hash: "#study/upload" };
+  globalThis.history = {
+    state,
+    replaceState(value, _, hash) {
+      writes.push(value);
+      globalThis.location.hash = hash;
+    },
+  };
+  try {
+    const upload = createMaterialUpload({
+      api: async () => { throw new Error("offline"); },
+      options: () => null, feedback() {}, metered: () => false,
+    });
+    chooseSubject(id);
+    assert.equal(globalThis.location.hash, "#study/upload");
+    upload.page(id, true);
+    chooseSubject(id);
+    for (const kind of ["recorder", "document", "photo", "audio"]) {
+      const tab = choices.find(item => item.dataset.kind === kind);
+      tab.click();
+      const route = studyRoute(globalThis.location.hash);
+      assert.equal(route.source || "audio", kind);
+      assert.equal(route.subject, id);
+      upload.page(id, true, route.source);
+      assert.equal(tab["aria-pressed"], "true");
+    }
+    assert.equal(globalThis.location.hash, "#study/upload?subject=" + id);
+    choices[2].click();
+    chooseSubject("");
+    assert.equal(globalThis.location.hash, "#study/upload?source=document");
+    globalThis.location.hash = "#study/home";
+    chooseSubject(id);
+    assert.equal(globalThis.location.hash, "#study/home");
+    assert.deepEqual(writes, Array(7).fill(state));
+  } finally {
+    Object.assign(globalThis, { document, location, history });
+  }
+});
 
 test("После повторной обработки фото ищет новую реплику по времени, а не по старому номеру", () => {
   const before = [{ start: 0, end: 4 }, { start: 4.5, end: 8.5 }];
@@ -66,7 +120,9 @@ function draftState(receipt = null) {
   return {
     photos: [photo, { ...photo, seconds: 5.2 }],
     receipt,
-    async remember(result) { this.receipt = result && { id: result.id, quote: result.minutes != null }; },
+    async remember(result, photosSent = false) {
+      this.receipt = result && { id: result.id, quote: result.minutes != null, photosSent };
+    },
     async clear() { this.receipt = null; this.photos = []; },
   };
 }
@@ -120,7 +176,50 @@ test("Активное предложение сохраняет id, проср�
     });
     assert.equal(uploads, active ? 0 : 1);
     assert.equal(result, active ? offer : replacement);
+    assert.equal(draft.photos.length, 2);
+    assert.equal(draft.receipt.id, result.id);
+    assert.equal(draft.receipt.photosSent, true);
   }
+});
+
+test("Расчёт цены сохраняет черновик до создания лекции и не дублирует фото", async () => {
+  const draft = draftState();
+  const offer = { id, minutes: 1 };
+  const requests = [];
+  let published = false;
+  const api = async path => {
+    requests.push(path);
+    if (path === "/lectures/upload") return offer;
+    if (path === "/lectures/" + id) {
+      if (published) return { id, status: "pending" };
+      throw { status: 404 };
+    }
+    if (path === "/billing/account") return { payments: [], quotes: [offer] };
+  };
+  assert.equal(await submit(draft, api), offer);
+  assert.equal(draft.photos.length, 2);
+  assert.equal(draft.receipt.photosSent, true);
+  assert.equal(await submit(draft, api), offer);
+  assert.equal(draft.photos.length, 2);
+  published = true;
+  assert.deepEqual(await submit(draft, api), { id, status: "pending" });
+  assert.equal(draft.photos.length, 0);
+  assert.equal(draft.receipt, null);
+  assert.equal(requests.filter(path => path === "/lectures/upload").length, 1);
+  assert.equal(requests.filter(path => path.includes("/photo?")).length, 2);
+});
+
+test("Ожидание оплаты и недоступность сервера оставляют запись и её квитанцию", async () => {
+  const receipt = { id, quote: true, photosSent: true };
+  const draft = draftState(receipt);
+  await assert.rejects(submit(draft, async () => { throw new Error("offline"); }), /offline/);
+  await assert.rejects(submit(draft, async path => {
+    if (path === "/lectures/" + id) throw { status: 404 };
+    assert.equal(path, "/billing/account");
+    return { payments: [{ quote_id: id, status: "pending" }], quotes: [] };
+  }), /ожидает оплаты/);
+  assert.equal(draft.receipt, receipt);
+  assert.equal(draft.photos.length, 2);
 });
 
 test("Ошибка квоты сохраняет квитанцию, истёкшая заявка и 404 оставляют только черновик", async () => {

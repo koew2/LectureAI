@@ -240,12 +240,13 @@ export function mountMoments({ lecture, api, json, showTranscript }) {
 export function mountPhotoSource(id, api) {
   const panel = node("details", undefined, "moment-source");
   const caption = node("summary", "Сверить текст со снимком");
+  const hint = node("small", "На схемах и рукописных записях возможны ошибки распознавания. Проверь формулы, имена и числа по снимку.");
   const status = node("p", "", "muted");
   const controller = new AbortController();
   const { signal } = controller;
   let url;
   let loading = false;
-  panel.append(caption, status);
+  panel.append(caption, hint, status);
   document.getElementById("transcript-content").prepend(panel);
   panel.addEventListener("toggle", async () => {
     if (!panel.open || loading || url) return;

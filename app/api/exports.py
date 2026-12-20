@@ -10,11 +10,13 @@ from uuid import UUID
 
 from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import TypeAdapter
 from sqlalchemy import select
 
 from app.api.deps import CurrentUser, SessionDep, SettingsDep
 from app.material_models import MaterialEdit
 from app.models import AudioFile, LectureStatus, Summary
+from app.schemas import SummaryMarkdown
 from app.services.exports import export_summary
 from app.services.rate_limit import get_rate_limiter
 
@@ -25,6 +27,7 @@ _MIME = {
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }
 _LIMIT = CapacityLimiter(2)
+_MARKDOWN = TypeAdapter(SummaryMarkdown)
 DOWNLOAD_RESPONSES: dict[int | str, dict[str, object]] = {
     200: {
         "content": {
@@ -96,9 +99,9 @@ async def download_summary(
     if row.status != LectureStatus.completed or not row.structured_markdown:
         raise HTTPException(status_code=409, detail="Summary is not ready")
     await session.rollback()
-    return await summary_response(
-        row.filename, row.text or row.structured_markdown, row.key_points_json, format
-    )
+    # Only legacy model output needs newline repair. Literal edits belong to the author.
+    body = row.text if row.text is not None else _MARKDOWN.validate_python(row.structured_markdown)
+    return await summary_response(row.filename, body, row.key_points_json, format)
 
 
 @cache

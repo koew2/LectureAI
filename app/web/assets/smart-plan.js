@@ -176,7 +176,7 @@ function catalog(root, { sources, items }, create) {
   }
 }
 
-function taskRow(task, remaining, setDone) {
+function taskRow(task, remaining, updateTasks) {
   const done = Boolean(task.completed_on);
   const row = node("div", undefined, "study-plan-task");
   const label = node("label");
@@ -189,20 +189,21 @@ function taskRow(task, remaining, setDone) {
   status.setAttribute("role", "status");
   const error = node("div", "", "notice error");
   error.setAttribute("role", "alert");
-  check.addEventListener("change", async () => {
-    const value = check.checked;
-    status.textContent = "Сохраняем отметку…";
+  async function change(refresh = false) {
+    status.textContent = refresh ? "Обновляем задания…" : "Сохраняем отметку…";
     error.replaceChildren();
     try {
-      await setDone(task.id, value);
+      if (refresh) await updateTasks();
+      else await updateTasks(task.id, check.checked);
     } catch (err) {
       check.checked = done;
       status.textContent = "";
       error.textContent = issue(err);
-      if (err.status === 409) error.append(" ", button("Обновить", () => location.reload(), "text-link"));
+      if (refresh || err.status === 409) error.append(" ", button("Обновить", () => change(true), "text-link"));
       else error.append(" ", button("Повторить", () => check.click(), "text-link"));
     }
-  });
+  }
+  check.addEventListener("change", () => change());
   label.append(check, node("span", task.title), status);
   row.append(label);
   const target = planMaterial(task);
@@ -211,13 +212,10 @@ function taskRow(task, remaining, setDone) {
   return row;
 }
 
-function scheduleView(body, plan, save, setDone) {
+function scheduleView(body, plan, updateTasks) {
   const { schedule: s } = plan;
   const exam = plan.exam_date === s.today;
   const past = plan.exam_date < s.today;
-  const top = node("div", undefined, "extra-row");
-  const form = planForm(plan, [], save);
-  top.append(link("← Мои планы", catalogHash), toggleForm(form, past ? "Новая дата" : "Изменить план"));
   const header = node("section", undefined, "extra-note study-plan-goal");
   const course = plan.exam_id ? link(plan.source_name, "#study/exams/" + plan.exam_id) :
     node("strong", plan.source_name);
@@ -234,7 +232,7 @@ function scheduleView(body, plan, save, setDone) {
   header.append(caption, node("h2", plan.goal));
   if (!past && total) header.append(progress);
   header.append(stats);
-  body.replaceChildren(top, form, header);
+  body.replaceChildren(header);
   if (past) body.append(node("p", "Дата экзамена прошла. Для пересдачи укажи новую дату."));
   else if (!s.lecture_count) body.append(node("p", "В этом плане пока нет доступных конспектов."));
   else if (exam) body.append(node("p", "Экзамен сегодня. Только короткое повторение до десяти минут."));
@@ -254,7 +252,7 @@ function scheduleView(body, plan, save, setDone) {
     if (day.date === s.today) date.setAttribute("aria-current", "date");
     date.append(node("small", day.tasks.reduce((n, t) => n + t.minutes, 0) + " мин"));
     const list = node("div");
-    for (const task of day.tasks) list.append(taskRow(task, s.remaining_today, setDone));
+    for (const task of day.tasks) list.append(taskRow(task, s.remaining_today, updateTasks));
     section.append(date, list);
     timeline.append(section);
   }
@@ -269,7 +267,7 @@ function scheduleView(body, plan, save, setDone) {
         previous = task.completed_on;
         history.append(node("h3", examDate(task.completed_on)));
       }
-      history.append(taskRow(task, s.remaining_today, setDone));
+      history.append(taskRow(task, s.remaining_today, updateTasks));
     }
     body.append(history);
   }
@@ -279,6 +277,7 @@ export function showPlan(root, { api, json, route }) {
   let stopped = false;
   const path = endpoint + (route.id ? "/" + route.id : "");
   const body = node("div", undefined, "study-plan");
+  const schedule = node("div");
   const status = node("p", "", "sr-only");
   status.setAttribute("role", "status");
   root.replaceChildren(body, status);
@@ -294,21 +293,35 @@ export function showPlan(root, { api, json, route }) {
     const plan = await send(path, data, "POST");
     if (!stopped) location.hash = catalogHash + "/" + plan.id;
   }
+  function showDetails(plan) {
+    const top = node("div", undefined, "extra-row");
+    const form = planForm(plan, [], save);
+    const past = plan.exam_date < plan.schedule.today;
+    top.append(link("← Мои планы", catalogHash), toggleForm(form, past ? "Новая дата" : "Изменить план"));
+    body.replaceChildren(top, form, schedule);
+    scheduleView(schedule, plan, updateTasks);
+  }
   async function save(data) {
-    const plan = await send(path, data, "PUT");
-    if (stopped) return;
-    scheduleView(body, plan, save, setDone);
+    if (stopped || body.inert) return;
+    body.inert = true;
+    try {
+      const plan = await send(path, data, "PUT");
+      if (stopped) return;
+      showDetails(plan);
+    } finally { body.inert = false; }
     status.textContent = "План обновлён.";
     body.querySelector("button").focus();
   }
-  async function setDone(id, done) {
+  async function updateTasks(id, done) {
+    if (stopped || body.inert) return;
     const keepOpen = body.querySelector("details")?.open;
     body.inert = true;
     try {
-      const plan = await send(path + "/tasks/" + id, { done }, "PUT");
+      const plan = id ? await send(path + "/tasks/" + id, { done }, "PUT") : await api(path);
       if (stopped) return;
-      scheduleView(body, plan, save, setDone);
-      status.textContent = done ? "Задание выполнено." : "Отметка снята.";
+      // Changing or reloading a task must not replace the student's unfinished form.
+      scheduleView(schedule, plan, updateTasks);
+      status.textContent = !id ? "Задания обновлены." : done ? "Задание выполнено." : "Отметка снята.";
       const history = body.querySelector("details");
       if (history && keepOpen) history.open = true;
     } finally {
@@ -322,7 +335,7 @@ export function showPlan(root, { api, json, route }) {
     try {
       const data = await api(path);
       if (stopped) return;
-      if (route.id) scheduleView(body, data, save, setDone);
+      if (route.id) showDetails(data);
       else catalog(body, data, create);
     } catch (err) {
       if (stopped) return;

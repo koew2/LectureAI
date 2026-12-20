@@ -25,6 +25,7 @@
 #guest-panel h3 { font-size: clamp(1.5rem, 2.4vw, 2.1rem); }
 #guest-panel p, #trial-info { color: var(--ink); }
 #guest-panel p { max-width: 46ch; }
+#guest-panel .text-link { margin-top: .9rem; text-align: left; }
 #preview-range { width: 100%; margin-bottom: 1rem; }
 #preview-caption { margin: 0; color: var(--ink); font-weight: 630; font-variant-numeric: tabular-nums; }
 #preview-bar { width: 100%; accent-color: var(--accent-ink); height: .75rem; }
@@ -403,6 +404,9 @@
   color: var(--on-primary);
   background: var(--primary);
 }
+@media (min-width: 721px) {
+  #workspace .result-tabs[data-count="5"] #tab-transcript { flex-grow: 1.4; }
+}
 
 #workspace [role="tabpanel"] {
   min-width: 0;
@@ -560,15 +564,25 @@
   overscroll-behavior: contain;
 }
 
+#chat-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .55rem;
+  margin-bottom: 1.1rem;
+}
+#chat-starters .button { font-size: .9rem; }
 #workspace .chat-bubble {
   justify-self: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
   max-width: 85%;
   padding: .85rem 1.05rem;
   background: var(--wash);
   border-radius: 1rem 1rem 1rem .25rem;
 }
 
-#workspace .chat-bubble strong { font-size: .91rem; }
+#workspace .chat-bubble > strong { font-size: .91rem; }
+#workspace .chat-bubble .prose { white-space: normal; font-size: inherit; margin: 0; }
 #workspace .chat-bubble p { margin: .25rem 0 0; }
 #workspace .chat-bubble.user {
   justify-self: end;

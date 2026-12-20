@@ -1,10 +1,14 @@
 import { clock } from "./lecture-tools.js";
+import { mountDemoPractice } from "./demo-practice.js";
+import { mountSample } from "./sample-player.js";
 
+const sample = mountSample();
 const dialog = document.getElementById("demo-dialog");
 const views = {
   summary: "Конспект",
   transcript: "Расшифровка",
   cards: "Карточки",
+  quiz: "Тест",
   chat: "AI-тьютор",
 };
 
@@ -67,6 +71,8 @@ dialog.innerHTML = `
       <button type="button" id="demo-next" class="button outline small">Далее →</button>
     </div>
   </section>
+
+  <section id="demo-quiz" role="tabpanel" aria-labelledby="demo-tab-quiz" tabindex="0" hidden></section>
 
   <section id="demo-chat" role="tabpanel" aria-labelledby="demo-tab-chat" tabindex="0" hidden>
     <h3>Выбери вопрос для тьютора</h3>
@@ -142,6 +148,17 @@ function audioError() {
   error.hidden = false;
 }
 
+async function listen(index) {
+  selectTab(dialog.querySelector("#demo-tab-transcript"));
+  markCue(index);
+  try {
+    audio.currentTime = lecture.starts[index];
+    await audio.play();
+  } catch (failure) {
+    if (failure.name !== "AbortError") audioError();
+  }
+}
+
 function cueButton(index, fromSummary) {
   const button = document.createElement("button");
   button.type = "button";
@@ -149,16 +166,7 @@ function cueButton(index, fromSummary) {
   const time = lecture.starts[index];
   button.append(fromSummary ? "Прослушать оригинал" : clock(time));
   button.setAttribute("aria-label", `Прослушать оригинал с ${clock(time)}`);
-  button.addEventListener("click", async () => {
-    if (fromSummary) selectTab(dialog.querySelector("#demo-tab-transcript"));
-    markCue(index);
-    try {
-      audio.currentTime = time;
-      await audio.play();
-    } catch (failure) {
-      if (failure.name !== "AbortError") audioError();
-    }
-  });
+  button.addEventListener("click", () => listen(index));
   return button;
 }
 
@@ -200,6 +208,7 @@ function showLecture() {
   }));
   showCard(0);
   showExample(0);
+  mountDemoPractice(dialog.querySelector("#demo-quiz"), lecture, listen);
   for (const panel of dialog.querySelectorAll('[role="tabpanel"]')) panel.scrollTop = 0;
 }
 
@@ -233,44 +242,78 @@ tabs.forEach((tab, index) => {
   });
 });
 
-for (const trigger of document.querySelectorAll("[data-demo]")) {
-  trigger.addEventListener("click", async (event) => {
-    if (event.defaultPrevented) return;
-    event.preventDefault();
-    document.querySelector("#lecture-player audio")?.pause();
-    dialog.classList.toggle("demo-loading", !lectures);
-    dialog.showModal();
-    dialog.scrollTop = 0;
-    if (!lectures) {
-      const title = dialog.querySelector("#demo-title");
-      title.textContent = "Открываем примеры…";
-      loading = new AbortController();
-      try {
-        const response = await fetch("/assets/demo-lectures.json", { signal: loading.signal });
-        if (!response.ok) throw new Error();
-        const data = await response.json();
-        if (!dialog.open) return;
-        lectures = data;
-        subject.replaceChildren(...lectures.map(({ subject, slug }) => new Option(subject, slug)));
-        dialog.classList.remove("demo-loading");
-      } catch (failure) {
-        if (failure.name === "AbortError") return;
-        title.textContent = "Не удалось загрузить примеры. Открой их ещё раз.";
-        return;
+function loadExamples() {
+  if (loading) return loading;
+  loading = fetch("/assets/demo-lectures.json?v=2")
+    .then(response => {
+      if (!response.ok) throw new Error("Demo unavailable");
+      return response.json();
+    })
+    .then(data => {
+      lectures = data;
+      subject.replaceChildren(...lectures.map(({ subject, slug }) => new Option(subject, slug)));
+      const list = document.getElementById("sample-subject-list");
+      for (const item of lectures) {
+        const trigger = document.createElement("button");
+        trigger.type = "button";
+        trigger.className = "button small outline";
+        trigger.setAttribute("aria-haspopup", "dialog");
+        trigger.dataset.demo = "summary";
+        trigger.dataset.example = item.slug;
+        trigger.textContent = item.subject;
+        list.append(trigger);
       }
-    }
-    showLecture();
-    selectTab(document.getElementById(`demo-tab-${trigger.dataset.demo}`) || tabs[0]);
-  });
+      document.getElementById("subject-examples").hidden = false;
+      document.dispatchEvent(new Event("landing-layout"));
+    })
+    .catch(failure => {
+      loading = null;
+      throw failure;
+    });
+  return loading;
 }
+
+void loadExamples().catch(() => { /* An explicit click will retry. */ });
+
+document.addEventListener("click", async event => {
+  const trigger = event.target.closest("[data-demo]");
+  if (!trigger || event.defaultPrevented || dialog.open) return;
+  event.preventDefault();
+  const continueSample = trigger.classList.contains("sample-title");
+  const wasPlaying = !sample.paused;
+  sample.pause();
+  document.querySelector("#lecture-player audio")?.pause();
+  dialog.classList.toggle("demo-loading", !lectures);
+  dialog.showModal();
+  dialog.scrollTop = 0;
+  if (!lectures) {
+    const title = dialog.querySelector("#demo-title");
+    title.textContent = "Открываем примеры…";
+    try {
+      await loadExamples();
+      if (!dialog.open) return;
+      dialog.classList.remove("demo-loading");
+    } catch {
+      title.textContent = "Не удалось загрузить примеры. Открой их ещё раз.";
+      return;
+    }
+  }
+  if (trigger.dataset.example) subject.value = trigger.dataset.example;
+  showLecture();
+  selectTab(document.getElementById("demo-tab-" + trigger.dataset.demo) || tabs[0]);
+  if (continueSample) {
+    audio.currentTime = sample.ended ? 0 : sample.currentTime;
+    if (wasPlaying) audio.play().catch(audioError);
+  }
+});
 
 subject.addEventListener("change", showLecture);
 audio.addEventListener("timeupdate", followAudio);
 audio.addEventListener("seeking", followAudio);
 audio.addEventListener("error", audioError);
 dialog.addEventListener("close", () => {
-  loading?.abort();
   audio.pause();
+  if (lecture?.slug === "memory" && sample.readyState) sample.currentTime = audio.currentTime;
 });
 reveal.addEventListener("click", () => showAnswer(answer.hidden));
 dialog.querySelector("#demo-prev").addEventListener("click", () => showCard(cardIndex - 1));

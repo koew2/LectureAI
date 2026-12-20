@@ -1,14 +1,14 @@
 import { canExportVtt, clock, exportText, fillLanguages, languageName, limitText } from "./lecture-tools.js";
 import { clearPlayer, mountPlayer } from "./player.js?v=1";
-import { createCabinet } from "./cabinet.js?v=6";
-import { createMaterialUpload } from "./material-upload.js";
+import { createCabinet } from "./cabinet.js?v=8";
+import { createMaterialUpload } from "./material-upload.js?v=3";
 import { mountMoments, mountPhotoSource } from "./material-moments.js";
 import { mountNotes, clearNotesDrafts } from "./material-notes.js";
-import { focusRow, noteBlocks, renderNotes } from "./material-notes-format.js";
+import { focusRow, noteBlocks, noteSections, renderNotes } from "./material-notes-format.js";
 import { createQuiz } from "./quiz.js";
-import { billingError, createBilling } from "./billing.js?v=6";
+import { billingError, createBilling } from "./billing.js?v=8";
 import { referralCode } from "./connections.js";
-import { studyRoute } from "./study-tools.js";
+import { privateStudyLink, studyRoute } from "./study-tools.js";
 import { readTrials, storeTrials, showOtherTrials, setUploadMode, showFileDuration, showTrialActions } from "./trial-ui.js?v=1";
 
 const byId = (id) => document.getElementById(id);
@@ -38,6 +38,27 @@ const chatByLecture = new Map();
 const motionPreference = matchMedia("(prefers-reduced-motion: no-preference)");
 const menuButton = byId("menu-button");
 const navigation = byId("navigation");
+
+// The catalogue, examples and fonts can move the native hash target by several
+// screens. Keep the requested section in view on arrival, until the visitor acts.
+const initialSection = ["#pricing", "#workspace", "#faq"].includes(location.hash)
+  ? byId(location.hash.slice(1)) : null;
+if (initialSection) {
+  const arrivals = new AbortController();
+  const { signal } = arrivals;
+  const release = () => arrivals.abort();
+  const align = () => {
+    if (signal.aborted || initialSection.hidden || document.body.classList.contains("signed-in") ||
+        location.hash !== "#" + initialSection.id || document.querySelector("dialog[open]")) return;
+    initialSection.scrollIntoView({ behavior: "instant" });
+  };
+  for (const event of ["pointerdown", "wheel", "keydown", "touchstart", "hashchange", "pagehide"]) {
+    window.addEventListener(event, release, { passive: true, signal });
+  }
+  document.addEventListener("landing-layout", align, { signal });
+  window.addEventListener("load", align, { once: true, signal });
+  document.fonts.ready.then(align);
+}
 
 function setMenu(open) {
   if (navigation.classList.contains("is-open") === open) return;
@@ -173,6 +194,11 @@ async function request(path, options = {}, token) {
     const error = new Error(errors[response.status] || "Не удалось выполнить запрос. Попробуй ещё раз.");
     error.status = response.status;
     error.retryAfter = Number(response.headers.get("Retry-After")) || 0;
+    if (response.status === 429 && Number.isFinite(error.retryAfter) && error.retryAfter > 0) {
+      const delay = error.retryAfter < 60 ? Math.ceil(error.retryAfter) + " с"
+        : Math.ceil(error.retryAfter / 60) + " мин";
+      error.message = "Слишком много запросов. Повтори через " + delay + ".";
+    }
     if (response.headers.get("content-type")?.includes("application/json")) {
       error.detail = (await response.json().catch(() => null))?.detail;
     }
@@ -187,6 +213,7 @@ const browserPost = { method: "POST", headers: browserHeaders };
 const sessionEventKey = "lectureai-session-event";
 const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel(sessionEventKey) : null;
 let sessionRevision = 0;
+let suspendedSession = null;
 let logoutPending = false;
 let resendAt = 0;
 let resendEmail = "";
@@ -243,16 +270,31 @@ function updateAdminControls(isAdmin) {
   if (!isAdmin) closeAdminWindow();
 }
 
-function setSession(value, restoreTrial = true) {
+function setSession(value, restoreTrial = true, suspend = false) {
   const resume = isTrial() ? activeId : [...trials.keys()].at(-1);
   sessionRevision++;
   refreshInFlight = null;
-  if (session && session.user_id !== value?.user_id) {
-    forgetAllTrials();
-    clearNotesDrafts(session.user_id);
+  const owner = session?.user_id || suspendedSession?.owner;
+  if (suspend && owner) {
+    suspendedSession = { owner, hash: location.hash };
+  } else {
+    if (owner && owner !== value?.user_id) {
+      forgetAllTrials();
+      clearNotesDrafts(owner);
+    }
+    if (value && suspendedSession?.owner === value.user_id && !location.hash &&
+        suspendedSession.hash.startsWith("#study/")) {
+      history.replaceState(null, "", suspendedSession.hash);
+    }
+    suspendedSession = null;
   }
   session = value;
-  if (value) clearInvitation();
+  if (value) {
+    if (location.hash === "#pricing") history.replaceState(null, "", "#study/billing");
+    if (location.hash === "#workspace" && !resume) history.replaceState(null, "", "#study/upload");
+    clearInvitation();
+    document.dispatchEvent(new Event("session-started"));
+  }
   updateAdminControls(value?.is_admin);
   setUploadMode(!!value);
   billing.session(value);
@@ -269,7 +311,7 @@ function setSession(value, restoreTrial = true) {
   byId("chat-form").reset();
   updateChatControls();
   notice("upload-notice");
-  const resumeTrial = restoreTrial && isTrial(resume) && !logoutPending &&
+  const resumeTrial = restoreTrial && isTrial(resume) && !logoutPending && location.hash !== "#pricing" &&
     (!value || !location.hash.startsWith("#study/") || location.hash.includes(resume));
   cabinet.session(value, resumeTrial);
   if (resumeTrial) openLecture(resume, null, false);
@@ -310,12 +352,19 @@ function authMode(create) {
   verifyForm.hidden = true;
   verifyForm.reset();
   byId("auth-title").textContent = create ? "Создать аккаунт" : "Войти";
-  byId("auth-hint").hidden = create && !authIntent;
+  const destination = studyRoute(location.hash);
+  const source = destination.source;
+  byId("auth-hint").hidden = create && !authIntent && !source;
   byId("auth-hint").textContent = authIntent === "save"
     ? "После входа проба сохранится в твоей библиотеке."
     : authIntent === "full"
       ? "После входа выбери исходную запись и подтверди полную обработку."
       : "Войди, чтобы сохранить материалы в библиотеке и обрабатывать записи целиком.";
+  if (source && !authIntent) {
+    byId("auth-hint").textContent = source === "recorder"
+      ? "После входа откроется диктофон. Запись начнётся только по нажатию кнопки."
+      : "После входа можно будет выбрать файл и сохранить материалы в библиотеке.";
+  }
   byId("auth-submit").textContent = create ? "Получить код" : "Войти";
   byId("resume-code").hidden = !create;
   clearTimeout(resendTimer);
@@ -484,7 +533,7 @@ async function restoreSession() {
     logoutPending = false;
     if (pair && authDialog.open) authDialog.close();
     const destination = location.hash;
-    const privateLink = ["lecture", "exams", "telegram", "smart"].includes(studyRoute(destination).page);
+    const privateLink = privateStudyLink(destination);
     setSession(pair ? timedAccess(pair) : null, !privateLink);
     if (!pair && !authDialog.open) {
       if (privateLink) {
@@ -502,7 +551,9 @@ async function restoreSession() {
 
 function syncSession(action) {
   if (action === "login") {
-    if (session) hideSession(false);
+    // Hide private content immediately. Only a confirmed account change or
+    // sign-out may discard unsent notes from the current tab.
+    if (session) setSession(null, false, true);
     void restoreSession();
   } else if (action === "pending" && logoutPending) {
     return;
@@ -518,9 +569,15 @@ if (sessionChannel) {
     if (event.key === sessionEventKey) syncSession(event.newValue?.split(":")[0]);
   });
 }
-window.addEventListener("online", () => { if (logoutPending) void retryLogout(); });
+window.addEventListener("online", () => {
+  if (logoutPending) void retryLogout();
+  else if (suspendedSession) void restoreSession();
+});
 window.addEventListener("pageshow", (event) => { if (event.persisted) void restoreSession(); });
 queueMicrotask(restoreSession);
+window.addEventListener("hashchange", () => {
+  if (!session && !authDialog.open && !loggingOut && privateStudyLink(location.hash)) showAuth();
+});
 byId("account").addEventListener("click", () => {
   if (session || logoutPending) void finishLogout();
   else showAuth();
@@ -592,6 +649,9 @@ authDialog.addEventListener("cancel", (event) => {
   if (authBusy) event.preventDefault();
 });
 authDialog.addEventListener("close", () => {
+  if (!session && privateStudyLink(location.hash)) {
+    history.replaceState(null, "", location.pathname + location.search);
+  }
   authIntent = null;
   clearTimeout(resendTimer);
   if (!pendingRegistration || session) username.value = "";
@@ -715,9 +775,17 @@ async function loadOptions() {
     uploadOptions = options;
     byId("upload-limits").textContent = limitText(options);
     byId("format-limits").textContent = limitText(options) + " ";
-    byId("ai-disclosure").textContent = options.local_ai
+    byId("ai-disclosure").textContent = options.simulated_ai
+      ? "На демо-стенде текст распознаётся локально. Конспект, перевод и ответы показывают работу интерфейса на примерах."
+      : options.local_ai
       ? "Конспект, карточки, перевод и ответы создаёт локальный сервис."
       : "Для конспекта, карточек, перевода и ответов фрагменты текста передаются внешнему ИИ.";
+    byId("privacy-ai").textContent = options.simulated_ai
+      ? "Здесь работает локальный имитатор ИИ. Используй учебные примеры без личных данных."
+      : options.local_ai
+      ? "Текст обрабатывается локально."
+      : "Для конспекта и учебных заданий фрагменты текста передаются внешнему ИИ.";
+    if (options.simulated_ai) byId("demo-mode-label").textContent = "Демо-режим. Ответы ИИ и платежи имитируются.";
     if (activeLecture) {
       const picker = byId("retry-language");
       if (picker.options.length) {
@@ -1060,15 +1128,18 @@ function displayLecture(data) {
     trialExpiryTimer = setTimeout(() => trialUnavailable(data.id), Math.max(0, Date.parse(data.trial_expires_at) - Date.now()));
   }
   renderLectureActions(data);
-  const changed = !previous || previous.status !== data.status || previous.updated_at !== data.updated_at ||
+  const processingChanged = !previous || previous.id !== data.id ||
+    previous.status !== data.status || previous.updated_at !== data.updated_at;
+  const changed = processingChanged || !!previous.transcription !== !!data.transcription ||
     previous.notes?.version !== data.notes?.version ||
     ["photos", "speech", "translate", "maps"].some(key => previous.features?.[key] !== data.features?.[key]);
-  if (changed) quiz.clear();
-  if (!data.transcription) {
+  // Edits in another tab and plan changes do not invalidate an in-progress quiz.
+  if (processingChanged) quiz.clear();
+  if (!data.transcription && !data.summary) {
     clearMaterials();
     byId("lecture-content").hidden = true;
     clearPlayer();
-  } else if (changed || !previous?.transcription) renderResults(data);
+  } else if (changed) renderResults(data);
   else {
     updateCardMark();
     quiz.refreshHistory();
@@ -1148,7 +1219,7 @@ function statusText(lecture) {
     return "Не удалось обработать запись. Повтори обработку позже или измени язык.";
   }
   return lecture.duration == null || lecture.trial_expires_at || lecture.original_duration > 300
-    ? "Готово" : `Готово · ${clock(lecture.duration)}`;
+    ? "Готово" : `Готово · ${clock(Math.round(lecture.duration))}`;
 }
 
 byId("refresh-lecture").addEventListener("click", loadLecture);
@@ -1163,6 +1234,7 @@ function selectTab(name, remember = true) {
     button.setAttribute("aria-selected", String(selected));
     byId(`view-${button.dataset.tab}`).hidden = !selected;
   }
+  if (name === "chat") alignAnswer();
 }
 
 for (const tab of tabs) {
@@ -1191,91 +1263,75 @@ for (const link of document.querySelectorAll("[data-result-view]")) {
 }
 
 function renderMarkdown(target, source) {
-  target.replaceChildren();
-  let list = null;
-  for (const line of source.split("\n")) {
-    const heading = /^(#{1,6})\s+(.+)$/.exec(line.trim());
-    const bullet = /^[-*+]\s+(.+)$/.exec(line.trim());
-    const numbered = /^\d+[.)]\s+(.+)$/.exec(line.trim());
-    const text = (heading?.[2] || bullet?.[1] || numbered?.[1] || line).trim();
-    if (bullet || numbered) {
-      const tag = bullet ? "UL" : "OL";
-      if (list?.tagName !== tag) {
-        list = element(tag.toLowerCase());
-        target.append(list);
-      }
-      addFormattedText(list.appendChild(element("li")), text);
-    } else {
-      list = null;
-      if (text) addFormattedText(target.appendChild(element(heading ? `h${Math.min(6, heading[1].length + 3)}` : "p")), text);
-    }
-  }
-}
-
-function addFormattedText(node, text) {
-  for (const part of text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g)) {
-    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) node.append(element("strong", part.slice(2, -2)));
-    else if (part.startsWith("`") && part.endsWith("`") && part.length > 2) node.append(element("code", part.slice(1, -1)));
-    else node.append(document.createTextNode(part));
-  }
+  renderNotes(target, noteBlocks(source));
 }
 
 function renderResults(lecture) {
   clearMaterials();
   const audio = !lecture.source_kind || lecture.source_kind === "audio";
   byId("tab-transcript").textContent = audio ? "Расшифровка" : "Текст";
-  byId("download-notes-txt").hidden = byId("download-anki").hidden = !lecture.notes || lecture.status !== "completed";
   const summary = lecture.summary;
   const ready = !!summary && lecture.status === "completed";
-  const transcript = lecture.transcription;
+  const personal = ready && !isTrial(lecture.id);
+  const parts = lecture.transcription?.timestamps_json || [];
+  const text = lecture.transcription?.clean_text || "";
+  const hasText = !!text.trim();
+  const visible = {
+    summary: !!summary,
+    transcript: hasText || parts.length > 0,
+    cards: !!summary,
+    quiz: personal && (hasText || lecture.quiz_available),
+    chat: personal && hasText,
+  };
+  byId("download-notes-txt").hidden = !ready || !lecture.notes;
+  byId("download-anki").hidden = !personal || !summary.flashcards.length;
   const tabList = byId("tab-transcript").parentElement;
   byId("previous-notes").hidden = !summary || ready;
   byId("summary-exports").hidden = !ready;
   tabList.classList.toggle("transcript-only", !summary);
-  for (const tab of tabs) {
-    tab.hidden = ["chat", "quiz"].includes(tab.dataset.tab)
-      ? (!ready || isTrial(lecture.id)) : !summary && tab.dataset.tab !== "transcript";
-  }
+  for (const tab of tabs) tab.hidden = !visible[tab.dataset.tab];
+  tabList.dataset.count = tabs.filter(tab => !tab.hidden).length;
   if (summary) {
-    if (ready && lecture.notes && !isTrial(lecture.id)) {
+    if (personal && lecture.notes) {
       const path = "/materials/" + lecture.id;
       const current = session;
       reader = mountNotes({
         root: byId("summary-content"), lecture, userId: session.user_id, features: lecture.features,
         async save(body) {
           const saved = await authorized(path + "/notes", { ...json(body), method: "PUT" });
-          if (current === session && activeLecture?.id === lecture.id) activeLecture.notes = saved;
+          if (current === session && activeLecture?.id === lecture.id &&
+              activeLecture.notes?.version === body.version) activeLecture.notes = saved;
           return saved;
         },
         translate: async body => (await authorized(path + "/translation", json(body))).text,
       });
     } else if (lecture.notes?.edited) {
       renderNotes(byId("summary-content"), noteBlocks(lecture.notes.text));
-    } else renderMarkdown(byId("summary-content"), summary.structured_markdown);
+    } else {
+      const { body } = noteSections(summary.structured_markdown, summary.key_points_json);
+      renderNotes(byId("summary-content"), body);
+    }
     byId("view-summary").classList.toggle("compact-summary", summary.structured_markdown.length < 750);
     const points = byId("key-points");
-    const outline = summary.key_points_json.map((point) => "- " + point).join("\n");
-    const onlyOutline = summary.structured_markdown.endsWith("\n\n" + outline);
-    points.hidden = byId("key-points-title").hidden = onlyOutline && !reader && !lecture.notes?.edited;
+    points.hidden = byId("key-points-title").hidden = !summary.key_points_json.length;
     points.replaceChildren(...summary.key_points_json.map((point) => element("li", point)));
     renderCard();
-    if (ready && !isTrial(lecture.id)) renderChat();
+    if (visible.chat) renderChat();
   }
-  const parts = transcript.timestamps_json || [];
   const segments = parts.map((part) => {
     const row = element("div", undefined, "segment");
     row.append(element("time", clock(part.start)), element("p", part.text));
     return row;
   });
-  byId("transcript-content").replaceChildren(...(segments.length ? segments : [element("p", transcript.clean_text)]));
-  byId("download-transcript").disabled = !transcript.clean_text;
+  byId("transcript-content").replaceChildren(...(segments.length ? segments : [element("p", text)]));
+  byId("download-transcript").disabled = !hasText;
   byId("download-timestamps").hidden = !parts.length;
   byId("download-vtt").hidden = !canExportVtt(parts);
-  const available = !byId(`tab-${preferredTab}`).hidden;
-  selectTab(available ? preferredTab : "transcript", available);
+  const route = studyRoute(location.hash);
+  const selected = visible[preferredTab] ? preferredTab : summary ? "summary" : "transcript";
+  selectTab(selected, selected === preferredTab || ready);
   byId("lecture-content").hidden = false;
-  if (audio) {
-    const route = studyRoute(location.hash);
+  if (audio && visible.transcript) {
     const showTranscript = () => selectTab("transcript");
     mountPlayer(lecture, apiRoot + resultPath(lecture.id) + "/audio", showTranscript,
       route.id === lecture.id ? route.time : undefined);
@@ -1286,6 +1342,12 @@ function renderResults(lecture) {
       releaseMoments = mountPhotoSource(lecture.id, authorized);
     }
   }
+  if (ready && !parts.length && selected === "transcript" && route.id === lecture.id &&
+      route.tab === "transcript" && route.offset != null && route.length != null) {
+    // A disclosure for the source photo can precede the recognised text.
+    focusRow(byId("transcript-content").querySelector(":scope > p"), route);
+    return;
+  }
   const query = new URLSearchParams(location.hash.split("?")[1]).get("find")?.trim();
   if (query && ready) {
     if (preferredTab === "summary") reader?.focusMatch(query);
@@ -1294,7 +1356,7 @@ function renderResults(lecture) {
       const hit = rows.find(row => row.textContent.toLowerCase().includes(query.toLowerCase()));
       if (hit) focusRow(hit, query);
       else {
-        const offset = transcript.clean_text.toLowerCase().indexOf(query.toLowerCase());
+        const offset = text.toLowerCase().indexOf(query.toLowerCase());
         if (offset < 0 || !rows.length) return;
         let index = 0;
         let size = 0;
@@ -1442,8 +1504,19 @@ byId("next-card").addEventListener("click", () => { cardIndex++; renderCard(); }
 function updateChatControls() {
   const chat = chatByLecture.get(activeId);
   const busy = chat?.pending === true;
+  byId("chat-starters").hidden = busy || !!byId("question").value.trim();
   byId("question").disabled = byId("chat-submit").disabled = busy;
   notice("chat-notice", busy ? "Тьютор готовит ответ…" : chat?.error, !!chat?.error);
+}
+
+function alignAnswer() {
+  const log = byId("chat-log");
+  const answer = log.lastElementChild;
+  if (!answer || !log.clientHeight || !log.dataset.unread) return;
+  // Keep the beginning of a long explanation visible. Short answers can
+  // share the available height with their question.
+  log.scrollTop = log.scrollHeight - Math.max(log.clientHeight, answer.offsetHeight);
+  delete log.dataset.unread;
 }
 
 function renderChat() {
@@ -1451,10 +1524,13 @@ function renderChat() {
   const messages = chatByLecture.get(activeId)?.messages || [];
   log.replaceChildren(...messages.map(({ author, text }) => {
     const bubble = element("div", undefined, `chat-bubble ${author === "Ты" ? "user" : "tutor"}`);
-    bubble.append(element("strong", author), element("p", text));
+    bubble.append(element("strong", author));
+    if (author === "Ты") bubble.append(element("p", text));
+    else renderMarkdown(bubble.appendChild(element("div", undefined, "prose")), text);
     return bubble;
   }));
-  log.scrollTop = log.scrollHeight;
+  log.dataset.unread = "true";
+  alignAnswer();
   updateChatControls();
 }
 
@@ -1463,8 +1539,19 @@ function getChat(id) {
   return chatByLecture.get(id);
 }
 
+// A starter only fills the field. The student chooses when to spend a question.
+for (const starter of document.querySelectorAll("#chat-starters button")) {
+  starter.addEventListener("click", () => {
+    const input = byId("question");
+    if (!activeId || !session || input.disabled || input.value.trim()) return;
+    input.value = starter.dataset.question;
+    input.dispatchEvent(new Event("input"));
+    input.focus();
+  });
+}
 byId("question").addEventListener("input", (event) => {
   if (session && activeId) getChat(activeId).question = event.target.value;
+  byId("chat-starters").hidden = !!event.target.value.trim() || event.target.disabled;
 });
 
 byId("chat-form").addEventListener("submit", async (event) => {

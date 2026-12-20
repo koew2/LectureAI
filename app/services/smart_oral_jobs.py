@@ -171,7 +171,7 @@ async def process_oral(exam_id: UUID, job_id: UUID, factory: Factory, settings: 
             publish = update(SmartOralExam).where(*match).values(**RELEASE)
             if isinstance(result, Grade):
                 publish = publish.values(
-                    feedback=StoredGrade.resolve(result, material).model_dump(),
+                    feedback=StoredGrade.resolve(result, material).model_dump(exclude_unset=True),
                     completed_at=now,
                     plan=quota.plan,
                 )

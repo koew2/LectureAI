@@ -1,5 +1,6 @@
 """Student progress for the currently published lecture materials."""
 
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response
@@ -8,7 +9,7 @@ from sqlalchemy import and_, func, select
 
 from app.api.deps import CurrentUser, SessionDep
 from app.models import AudioFile, Flashcard, LectureStatus, Quiz, QuizAttempt, Summary
-from app.services.smart_review import manual_mark
+from app.services.smart_review import due_count, manual_mark
 
 router = APIRouter(tags=["Progress"])
 
@@ -39,6 +40,7 @@ class StudyProgress(BaseModel):
     duration_seconds: float
     studied_cards: int
     total_cards: int
+    due_cards: int
     completed_quizzes: int
     attempts: int
     average_score: float | None
@@ -141,6 +143,7 @@ async def study_progress(
         duration_seconds=sum(row.duration or 0 for row in ready),
         studied_cards=sum(item.studied_cards for item in lectures),
         total_cards=sum(item.total_cards for item in lectures),
+        due_cards=await due_count(session, user.id, datetime.now(UTC)) if lectures else 0,
         completed_quizzes=len(scores),
         attempts=sum(item.attempts for item in lectures),
         average_score=round(sum(scores) / len(scores), 1) if scores else None,

@@ -13,7 +13,11 @@ function link(title, href, style = "text-link") {
 
 export function sourceURL(source) {
   const route = "#study/lecture/" + source.lecture_id + "/transcript";
-  return route + (source.start == null ? "" : "?t=" + source.start);
+  if (source.start != null) return route + "?t=" + source.start;
+  if (Number.isSafeInteger(source.offset) && source.offset >= 0 && source.quote?.length) {
+    return route + "?offset=" + source.offset + "&length=" + source.quote.length;
+  }
+  return route;
 }
 
 export function tutorTitle(title) {
@@ -101,7 +105,8 @@ function setup(root, subjects, { api, json, lectureName }, active) {
     update();
     if (type.value !== "selected") return;
     try {
-      const rows = await api(libraryQuery({ page: "notes", subject: folder.value }, offset, 51));
+      const query = libraryQuery({ page: "notes", subject: folder.value }, offset, 51);
+      const rows = await api(query + "&tutor_only=true");
       if (!active() || generation !== revision) return;
       if (!append) list.replaceChildren();
       for (const item of rows.slice(0, 50)) {
@@ -219,7 +224,7 @@ function renderTurn(turn, renderMarkdown) {
   return row;
 }
 
-function conversation(root, data, { api, json, renderMarkdown, refreshBalance }, active, reload) {
+function conversation(root, data, { api, json, renderMarkdown, refreshBalance }, active, reload, draft) {
   const heading = node("div", undefined, "extra-row tutor-heading");
   heading.append(node("h2", tutorTitle(data.thread.title)), link("Все диалоги", base));
   const log = node("div", undefined, "tutor-log");
@@ -259,13 +264,14 @@ function conversation(root, data, { api, json, renderMarkdown, refreshBalance },
   if (!data.can_ask || !data.available) {
     root.append(node("p", data.can_ask ? "Не все выбранные записи доступны. Начни новый диалог."
       : "Для новых вопросов нужен тариф с доступом к тьютору."));
+    if (draft) root.append(node("small", "Неотправленный вопрос"), node("p", draft));
     return;
   }
   const form = node("form", undefined, "extra-box tutor-compose");
   const prompt = node("label", "Вопрос по лекциям");
   prompt.htmlFor = "tutor-question";
   const field = node("textarea");
-  Object.assign(field, { id: prompt.htmlFor, required: true, rows: 3, maxLength: 2000,
+  Object.assign(field, { id: prompt.htmlFor, required: true, rows: 3, maxLength: 2000, value: draft,
     placeholder: "Что здесь важно понять перед экзаменом?" });
   const submit = node("button", "Спросить", primary);
   submit.type = "submit";
@@ -300,7 +306,7 @@ function conversation(root, data, { api, json, renderMarkdown, refreshBalance },
     submit.disabled = !field.value.trim() || field.value.length > field.maxLength;
     submit.textContent = "Спросить";
   });
-  submit.disabled = true;
+  submit.disabled = !field.value.trim();
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (form.inert || submit.disabled) return;
@@ -327,7 +333,9 @@ function conversation(root, data, { api, json, renderMarkdown, refreshBalance },
     } catch (err) {
       if (!active()) return;
       issue.textContent = problem(err) + " ";
-      if (err.status === 409) issue.append(button("Обновить диалог", reload, "text-link"));
+      if (err.status === 409) {
+        issue.append(button("Обновить диалог", () => reload(field.value), "text-link"));
+      }
       submit.textContent = "Повторить";
       issue.scrollIntoView({ block: "nearest" });
     } finally {
@@ -341,18 +349,23 @@ export function showTutor(root, options) {
   const { route, api } = options;
   let closed = false;
   const active = () => !closed;
-  async function load() {
+  // Pass the unsent question only through refreshes of this open conversation.
+  // A new conversation or a different account starts without that text.
+  async function load(draft = "") {
+    if (closed) return;
     root.replaceChildren(node("p", "Загружаем диалоги…"));
     try {
       const data = await api(path + (route.id ? "/" + route.id : ""));
       const subjects = !route.id && data.can_ask ? await api("/subjects") : [];
       if (closed) return;
       root.replaceChildren();
-      if (route.id) conversation(root, data, options, active, load);
+      if (route.id) conversation(root, data, options, active, load, draft);
       else library(root, data, subjects, options, active);
     } catch (err) {
-      if (!closed) root.replaceChildren(node("p", problem(err), "notice error"),
-        button("Повторить", load), " ", link("К диалогам", base));
+      if (closed) return;
+      root.replaceChildren(node("p", problem(err), "notice error"),
+        button("Повторить", () => load(draft)), " ", link("К диалогам", base));
+      if (draft) root.append(node("small", "Неотправленный вопрос"), node("p", draft));
     }
   }
   void load();

@@ -4,8 +4,8 @@ import { button, node } from "./study-tools.js";
 // exactly one paragraph so that the spoken passage can be followed visually.
 export function speechChunks(blocks) {
   const chunks = [];
-  blocks.forEach(({ text }, index) => {
-    let remaining = text.trim();
+  blocks.forEach(({ text, table }, index) => {
+    let remaining = (table?.reading || text).trim();
     while (remaining) {
       let end = remaining.length;
       if (end > 160) {

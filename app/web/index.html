@@ -3,19 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="LectureAI превращает аудиозаписи лекций в текст с таймкодами, конспекты и карточки для повторения.">
+  <meta name="description" content="Преврати аудио, презентацию или фото в конспект, карточки и тест. Проверь объяснения по записи. Первые 5 минут аудио — бесплатно, без регистрации и карты.">
   <title>LectureAI — из записи лекции в конспект</title>
   <link rel="icon" type="image/svg+xml" href="/assets/lectureai.svg">
   <script src="/assets/theme.js?v=4"></script>
   <link rel="preload" href="/assets/inter-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/styles.css?v=8">
-  <link rel="stylesheet" href="/assets/landing.css?v=8">
-  <link rel="stylesheet" href="/assets/workspace.css?v=8">
+  <link rel="stylesheet" href="/assets/landing.css?v=9">
+  <link rel="stylesheet" href="/assets/workspace.css?v=9">
   <link rel="stylesheet" href="/assets/player.css?v=1">
-  <link rel="stylesheet" href="/assets/demo.css?v=2">
-  <link rel="stylesheet" href="/assets/cabinet.css?v=1">
+  <link rel="stylesheet" href="/assets/demo.css?v=4">
+  <link rel="stylesheet" href="/assets/cabinet.css?v=3">
   <link rel="stylesheet" href="/assets/quiz.css?v=1">
-  <link rel="stylesheet" href="/assets/billing.css?v=1">
+  <link rel="stylesheet" href="/assets/billing.css?v=3">
   <link rel="stylesheet" href="/assets/study-extra.css?v=1">
   <link rel="stylesheet" href="/assets/smart.css?v=1">
   <link rel="stylesheet" href="/assets/smart-oral.css?v=1">
@@ -23,12 +23,18 @@
   <link rel="stylesheet" href="/assets/smart-plan.css?v=1">
   <link rel="stylesheet" href="/assets/materials.css">
   <link rel="stylesheet" href="/assets/material-recorder.css">
-  <link rel="stylesheet" href="/assets/material-notes.css">
-  <script type="module" src="/assets/app.js?v=15"></script>
-  <script type="module" src="/assets/demo.js?v=2"></script>
+  <link rel="stylesheet" href="/assets/material-notes.css?v=2">
+  <script type="module" src="/assets/app.js?v=16"></script>
+  <script type="module" src="/assets/demo.js?v=4"></script>
 </head>
 <body id="top">
   <a class="skip-link" href="#main">К содержанию</a>
+  <aside id="demo-banner" hidden aria-label="Демонстрационный сайт">
+    <div class="wrap">
+      <span id="demo-mode-label">Демо-режим. Платежи имитируются.</span>
+      <a id="demo-return" rel="noreferrer">На основной сайт</a>
+    </div>
+  </aside>
   <header class="site-header">
     <div class="wrap header-inner">
       <a class="brand" href="#top" aria-label="LectureAI, на главную"><img class="brand-mark" src="/assets/lectureai.svg" width="15" height="25" alt=""><span>Lecture<b>AI</b></span></a>
@@ -58,29 +64,47 @@
   <main id="main">
     <section class="hero wrap" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <div class="hero-label"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#stars"/></svg>ИИ-помощник для учёбы</div>
         <h1 id="hero-title">Из лекции<br>в <span>конспект</span></h1>
-        <p class="lede">Загрузи запись лекции, а ИИ подготовит конспект, расшифровку с таймкодами и карточки для повторения.</p>
+        <p class="lede">Загрузи запись пары. LectureAI выделит главное, соберёт карточки и тест. Цитаты можно сверить с аудио по таймкодам.</p>
         <div class="hero-actions">
           <a class="button primary" id="start-lecture" href="#workspace" aria-describedby="audio-formats">
             <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#upload"/></svg><span>Попробовать бесплатно</span>
           </a>
           <button type="button" class="button outline" data-demo="summary" aria-haspopup="dialog">
-            <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#play"/></svg>Посмотреть пример
+            <svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#notes"/></svg>Посмотреть пример
           </button>
           <small id="audio-formats"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#check"/></svg><span>Первые 5 минут без регистрации и карты</span></small>
         </div>
       </div>
-      <div class="collage" aria-hidden="true">
-        <svg class="soundwave"><use href="/assets/collage.svg#backdrop"/></svg>
-        <img class="hero-art" src="/assets/apollo.webp" width="1254" height="1254" fetchpriority="high" alt="">
-        <svg class="scribbles"><use href="/assets/collage.svg#doodles"/></svg>
-        <svg class="smile"><use href="/assets/stickers.svg#smile"/></svg>
+      <div class="hero-listen">
+        <div class="collage" aria-hidden="true">
+          <svg class="soundwave"><use href="/assets/collage.svg#backdrop"/></svg>
+          <img class="hero-art" src="/assets/apollo.webp" width="1254" height="1254" fetchpriority="high" alt="">
+          <svg class="scribbles"><use href="/assets/collage.svg#doodles"/></svg>
+          <svg class="smile"><use href="/assets/stickers.svg#smile"/></svg>
+        </div>
+        <div class="sample-player" role="group" aria-label="Фрагмент лекции по психологии">
+          <audio id="sample-audio" preload="metadata" src="/assets/demo-memory.mp3"></audio>
+          <button type="button" id="sample-play" aria-label="Послушать пример лекции">
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#play"/></svg>
+          </button>
+          <div class="sample-info">
+            <button type="button" class="sample-title" data-demo="transcript" data-example="memory" aria-haspopup="dialog">
+              Как работает память<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-up-right"/></svg>
+            </button>
+            <div class="sample-bar">
+              <div id="sample-wave" aria-hidden="true"></div>
+              <input type="range" id="sample-seek" aria-label="Перемотка примера лекции" min="0" max="1" step="0.1" value="0" disabled>
+            </div>
+          </div>
+          <span id="sample-time"></span>
+          <small id="sample-error" role="status" hidden></small>
+        </div>
       </div>
     </section>
 
     <section class="section wrap" id="materials" aria-labelledby="materials-title">
-      <h2 id="materials-title">Что ты получишь<svg aria-hidden="true"><use href="/assets/collage.svg#arrow"/></svg></h2>
+      <h2 id="materials-title">Попробуй на примере<svg aria-hidden="true"><use href="/assets/collage.svg#arrow"/></svg></h2>
       <div class="materials-grid">
         <button type="button" class="material" id="material-summary" data-result-view="summary" data-demo="summary">
           <svg class="sticker" aria-hidden="true"><use href="/assets/stickers.svg#summary"/></svg>
@@ -110,31 +134,36 @@
     </section>
 
     <section class="section wrap" id="how" aria-labelledby="how-title">
-      <h2 id="how-title">Как это работает</h2>
+      <h2 id="how-title">От первой пары до зачёта</h2>
       <ol class="steps">
         <li>
-          <h3>Загрузи запись</h3>
-          <p>Выбери аудиофайл на телефоне или компьютере. Можешь указать язык или доверить выбор LectureAI.</p>
+          <h3>Запиши пару</h3>
+          <p>Включи диктофон в кабинете или выбери файл. Фотографии доски можно привязать к моментам записи.</p>
+          <a class="text-link" href="#study/upload?source=recorder">Открыть диктофон</a>
         </li>
         <li>
-          <h3>Открой конспект</h3>
-          <p>Сверь ключевые мысли с записью, скачай PDF или Word. После входа можно сохранить пробу в библиотеке.</p>
+          <h3>Разбери материал</h3>
+          <p>Добавь презентацию или документ, выдели важные фразы в конспекте и сохрани его в PDF или Word.</p>
+          <a class="text-link" href="#study/upload?source=document">Загрузить документ</a>
         </li>
         <li>
           <h3>Проверь себя</h3>
-          <p>Ответь на вопросы из карточек. Если что-то осталось непонятным, попроси тьютора объяснить проще.</p>
+          <p>Пройди тест с объяснениями. Повтори сложные карточки или ответь голосом на экзаменационный билет.</p>
+          <button type="button" class="text-link" data-demo="quiz" aria-haspopup="dialog">Пройти мини-тест</button>
         </li>
       </ol>
-      <button type="button" class="text-link" data-demo="cards" aria-haspopup="dialog">
-        Попробовать карточки <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-right"/></svg>
-      </button>
+      <div class="sample-subjects" id="subject-examples" hidden>
+        <h3>Выбери свой предмет</h3>
+        <div id="sample-subject-list"></div>
+      </div>
     </section>
 
     <section class="section wrap" id="pricing" aria-labelledby="pricing-title" hidden>
       <div class="billing-row">
         <h2 id="pricing-title">Тарифы</h2>
-        <p class="billing-hint"></p>
+        <p class="billing-hint" id="pricing-message"></p>
       </div>
+      <button type="button" id="pricing-retry" class="button outline small" hidden>Обновить тарифы</button>
       <div id="pricing-list"></div>
     </section>
 
@@ -157,6 +186,18 @@
           <summary>Как скачать конспект и расшифровку?</summary>
           <p>Во вкладке «Конспект» выбери PDF для чтения или Word для редактирования. Во вкладке «Расшифровка» можно скачать текст, а при наличии таймкодов ещё и текст с отметками времени или субтитры WebVTT.</p>
         </details>
+        <details>
+          <summary>Что можно загрузить кроме аудио?</summary>
+          <p>В кабинете можно загрузить PDF с текстом, DOCX, PPTX или TXT. Для сканов и снимков доски выбери «Фото». Доступность инструментов зависит от тарифа.</p>
+        </details>
+        <details>
+          <summary>Что происходит с моей записью?</summary>
+          <p>Звук распознаётся на сервере LectureAI. <span id="privacy-ai">Для подготовки материалов используется текст расшифровки.</span> Гостевой результат хранится до 24 часов. После сохранения в библиотеке материалы доступны при входе в твой аккаунт.</p>
+        </details>
+        <details id="pricing-faq" hidden>
+          <summary>Спишутся ли деньги в демо?</summary>
+          <p>Нет. Пример покупки показывает сумму и результат операции без ввода данных карты. Он не меняет тариф основного аккаунта. В демо-кабинете используются отдельные данные и тестовые минуты.</p>
+        </details>
       </div>
     </section>
 
@@ -177,7 +218,7 @@
           <a href="#study/exams"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#exam"/></svg>Экзамены</a>
           <a href="#study/smart"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#learn"/></svg>Умное обучение</a>
           <a href="#study/stats"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#stats"/></svg>Статистика</a>
-          <a id="billing-link" href="#study/billing" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20M6 15h4"/></svg>Тариф и баланс</a>
+          <a id="billing-link" href="#study/billing" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20M6 15h4"/></svg><span>Тариф и баланс</span></a>
           <a href="#study/referrals" id="referral-link" hidden><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#gift"/></svg>Приглашения</a>
           <a href="#study/telegram"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#send"/></svg>Telegram</a>
           <button type="button" id="study-admin" hidden>Админ-панель</button>
@@ -210,9 +251,9 @@
             <h2>Ждут подтверждения</h2>
             <ul id="billing-pending"></ul>
           </section>
-          <h2>Тарифы</h2>
+          <h2 id="billing-plans-title">Тарифы</h2>
           <div id="billing-plans"></div>
-          <h2>История операций</h2>
+          <h2 id="history-title">История операций</h2>
           <ol id="billing-history"></ol>
         </div>
         <div id="study-stats" hidden>
@@ -222,11 +263,18 @@
               <h2 id="progress-title">Твой прогресс</h2>
               <p id="progress-intro"></p>
               <div id="progress-tracks"></div>
+              <a class="button small primary" id="progress-review" href="#study/smart/review" hidden></a>
               <a class="button small outline" id="progress-action" href="#study/stats">Статистика</a>
+              <button type="button" class="button small outline" id="progress-example" data-demo="summary" aria-haspopup="dialog" hidden>Открыть пример</button>
             </div>
             <img src="/assets/study-desk.svg" width="320" height="210" alt="">
           </div>
           <p id="score-help" hidden>Каждая лекция учитывается один раз. В средний балл входит последняя попытка по каждому тесту. Прогресс относится к текущим версиям материалов.</p>
+          <nav id="quick-study" aria-label="Быстрые действия">
+            <a href="#study/upload?source=recorder"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#mic"/></svg>Записать пару</a>
+            <a href="#study/upload?source=document"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#notes"/></svg>Добавить документ</a>
+            <a href="#study/smart/oral"><svg class="icon" aria-hidden="true"><use href="/assets/study-icons.svg#talk"/></svg>Ответить устно</a>
+          </nav>
         </div>
         <div class="workspace-grid">
           <div class="panel" id="upload-panel">
@@ -275,6 +323,7 @@
             <p>Сверь текст с аудио, проверь себя по карточкам и скачай конспект в PDF или Word.</p>
             <p>Проба доступна до 24 часов, пока открыта вкладка. Сохрани её в библиотеке, чтобы вернуться позже.</p>
             <button type="button" class="button outline small" id="workspace-login" aria-haspopup="dialog">Войти для полной обработки</button>
+            <button type="button" class="text-link" data-demo="quiz" aria-haspopup="dialog">Нет записи? Пройти тест на примере</button>
           </aside>
           <div class="panel" id="library-panel" hidden>
             <div class="panel-heading">
@@ -313,6 +362,7 @@
               <button type="button" class="button primary small" id="save-trial">Сохранить в библиотеке</button>
               <button type="button" class="button outline small" id="login-trial">Уже есть аккаунт? Войти</button>
               <button type="button" class="button outline small" id="full-recording">Обработать целиком</button>
+              <a id="trial-pricing" class="text-link" href="#pricing" hidden>Сравнить тарифы</a>
             </div>
             <p id="trial-notice" class="notice" role="status" hidden></p>
           </div>
@@ -380,6 +430,11 @@
               <p class="muted" id="chat-hint">Каждый вопрос тьютор разбирает отдельно. Укажи тему в самом вопросе.</p>
               <a id="billing-chat" class="text-link" href="#study/billing"></a>
               <div id="chat-log" role="log" aria-label="Диалог с тьютором"></div>
+              <div id="chat-starters" role="group" aria-label="Варианты вопроса">
+                <button type="button" class="button small outline" data-question="Объясни главную мысль лекции простыми словами. Используй только материал этой лекции.">Объяснить проще</button>
+                <button type="button" class="button small outline" data-question="Разбери один пример из лекции по шагам и объясни, что он показывает. Если примера нет, скажи об этом.">Разобрать пример</button>
+                <button type="button" class="button small outline" data-question="Составь по этой лекции три вопроса для самопроверки без подсказок.">Проверить себя</button>
+              </div>
               <form id="chat-form"><label for="question">Вопрос по лекции</label><textarea id="question" rows="3" maxlength="4000" required placeholder="Например, объясни основную идею лекции"></textarea><button class="button primary" id="chat-submit" type="submit"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#send"/></svg>Отправить вопрос</button></form>
               <p id="chat-notice" class="notice" role="status" hidden></p>
             </div>
@@ -396,6 +451,7 @@
         <div class="footer-links">
           <a href="#materials">Возможности</a>
           <a href="#how">Как это работает</a>
+          <a id="footer-pricing" href="#pricing" hidden>Тарифы</a>
           <a href="#faq">Вопросы</a>
           <a href="#workspace">Мои лекции</a>
           <a id="api-docs-footer" href="/docs" hidden>Документация API <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-up-right"/></svg></a>
@@ -408,6 +464,17 @@
       <div class="footer-bottom"><span>CDA</span><a href="#top">Наверх ↑</a></div>
     </div>
   </footer>
+
+  <dialog id="purchase-preview" aria-labelledby="purchase-title" aria-describedby="preview-hint">
+    <div class="dialog-inner">
+      <button type="button" class="close" id="preview-close" aria-label="Закрыть пример покупки">×</button>
+      <h2 id="purchase-title" tabindex="-1"></h2>
+      <p class="preview-hint" id="preview-hint">Пробная покупка. Карта не нужна, деньги не спишутся, тариф аккаунта останется прежним.</p>
+      <div id="preview-body"></div>
+      <p id="preview-message" role="status" class="notice"></p>
+      <a id="preview-home" class="text-link" rel="noreferrer" hidden>Вернуться на основной сайт</a>
+    </div>
+  </dialog>
 
   <dialog id="billing-dialog" aria-labelledby="billing-title" aria-describedby="billing-test">
     <div class="dialog-inner">
@@ -440,6 +507,7 @@
     <div class="dialog-inner">
       <button type="button" class="close" id="close-auth" aria-label="Закрыть">×</button>
       <h2 id="auth-title">Войти</h2>
+      <p class="notice" id="demo-auth" hidden>Это отдельный демо-кабинет. При регистрации используй тестовый адрес и новый пароль. Код придёт в локальный Mailpit.</p>
       <form id="auth-form" method="post">
         <div id="invitation" hidden>
           <span id="invitation-hint"></span>

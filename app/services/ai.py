@@ -15,6 +15,7 @@ from app.schemas import StudyNotes
 from app.services.quizzes import QuizContent
 
 logger = logging.getLogger(__name__)
+LOCAL_DEMO_MODEL = "local-simulation"
 
 
 class AIUnavailable(Exception):
@@ -256,6 +257,14 @@ class AIService:
 
     async def translate_notes(self, text: str, language: str) -> str:
         """Translate the entire saved version, preferring paragraph boundaries."""
+        if (
+            self.settings.ai_base_url
+            and self.settings.ai_model == LOCAL_DEMO_MODEL
+            and text.strip()
+        ):
+            # The simulator displays a single example for the selected language.
+            # It needs neither the student's notes nor one request per text chunk.
+            text = "Show the built-in example."
         step = min(4000, self.settings.ai_chunk_chars)
         parts: list[str] = []
         while text:

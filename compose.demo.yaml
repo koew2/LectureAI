@@ -1,0 +1,58 @@
+# Optional loopback-only AI for the demo database and its Telegram profile.
+# Layer this file after compose.yaml and compose.billing.yaml.
+x-demo-ai: &demo-ai
+  BILLING_MODE: demo
+  BILLING_DEMO_URL: ""
+  AI_PROVIDER: openrouter
+  AI_MODEL: local-simulation
+  AI_BASE_URL: http://127.0.0.1:48117/v1
+  OPENROUTER_API_KEY: local-demo-placeholder
+  SMTP_HOST: mailpit
+  SMTP_PORT: 1025
+  SMTP_FROM: lectureai@example.com
+  SMTP_SECURITY: plain
+  SMTP_USERNAME: ""
+  SMTP_PASSWORD: ""
+  SMTP_REQUIRE_TLS: "false"
+
+x-demo-check: &demo-check
+  interval: 20s
+  timeout: 6s
+  retries: 3
+  start_period: 12s
+  test:
+    - CMD
+    - python
+    - -c
+    - |
+      import os, urllib.request
+      local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+      for port in os.environ["DEMO_CHECK_PORTS"].split():
+          with local.open("http://127.0.0.1:" + port + "/ready", timeout=2) as res:
+              if res.status != 200:
+                  raise SystemExit(1)
+
+services:
+  api:
+    environment:
+      <<: *demo-ai
+      DEMO_CHECK_PORTS: "48117 8000"
+    healthcheck: *demo-check
+    command: ["sh", "-c", "python -m app.demo.local_ai & exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+  worker:
+    environment:
+      <<: *demo-ai
+      DEMO_CHECK_PORTS: "48117"
+    healthcheck: *demo-check
+    command: ["sh", "-c", "python -m app.demo.local_ai & exec celery -A app.worker:celery_app worker --loglevel=INFO --concurrency=1"]
+  telegram:
+    environment:
+      <<: *demo-ai
+      TELEGRAM_TEST_CHAT_ID: ${TELEGRAM_TEST_CHAT_ID:-}
+    command:
+      - sh
+      - -ec
+      - |
+        test -n "$$TELEGRAM_TEST_CHAT_ID" || { echo "Set TELEGRAM_TEST_CHAT_ID for the private demo bot." >&2; exit 1; }
+        test -n "$$BOT_TOKEN" || { echo "Set BOT_TOKEN for the private demo bot." >&2; exit 1; }
+        exec python -m app.telegram_bot

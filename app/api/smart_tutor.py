@@ -125,7 +125,7 @@ async def _turns(session: SessionDep, thread: TutorThread, rows: list[TutorTurn]
     valid = await visible_sources(session, thread, [s for group in sources for s in group])
     result = []
     for row, group in zip(rows, sources, strict=True):
-        current = [s for s in group if s in valid]
+        current = [valid[s] for s in group if s in valid]
         result.append(
             Turn(
                 position=row.position,
@@ -157,7 +157,7 @@ async def library(
     return Library(
         can_ask=await _allowed(session, settings, user.id),
         min_plan=settings.smart_tutor_min_plan,
-        plans_enabled=settings.billing_mode != "off",
+        plans_enabled=settings.plans_visible,
         items=[Info.model_validate(row) for row in rows[:PAGE]],
         more=len(rows) > PAGE,
     )
@@ -259,9 +259,8 @@ async def ask(
             return turn
         if not await _allowed(session, settings, owner):
             raise HTTPException(403, "Course tutor requires a higher plan")
-        if not await available(session, thread) or len(
-            await visible_sources(session, thread, sources)
-        ) != len(sources):
+        valid = await visible_sources(session, thread, sources)
+        if not await available(session, thread) or len(valid) != len(sources):
             raise HTTPException(409, "Lecture selection changed")
         if not thread.version:
             thread.title = f"{thread.title} · {body.question[:90]}"
@@ -274,7 +273,7 @@ async def ask(
                 position=thread.version,
                 question=body.question,
                 answer=answer,
-                sources=[s.model_dump(mode="json") for s in sources],
+                sources=[s.model_dump(mode="json", exclude={"offset"}) for s in sources],
             )
         )
         await settle_question(session, settings, owner, reservation, success=bool(sources))
@@ -284,7 +283,7 @@ async def ask(
             position=thread.version,
             question=body.question,
             answer=answer,
-            sources=sources,
+            sources=[valid[s] for s in sources],
             outdated=False,
         )
     except AIUnavailable:

@@ -1,5 +1,6 @@
 import { attemptId, button, icon, node } from "./study-tools.js";
 import { clock, limitText } from "./lecture-tools.js";
+import { sourceURL } from "./smart-tutor.js";
 
 const endpoint = "/smart/oral";
 const routeBase = "#study/smart/oral";
@@ -202,7 +203,7 @@ export function createVoiceCapture({ started, finished, failed },
   return { start, stop, dispose };
 }
 
-function answerForm(container, exam, send, refresh) {
+function answerForm(container, exam, send, refresh, draft) {
   const form = node("section", undefined, "extra-box oral-form");
   const actions = node("div", undefined, "extra-actions");
   const record = button("Записать ответ", toggle, primary);
@@ -240,7 +241,7 @@ function answerForm(container, exam, send, refresh) {
   function reset() {
     clearInterval(countdown);
     clearTimeout(autoStop);
-    record.textContent = "Записать ответ";
+    record.textContent = file ? "Перезаписать" : "Записать ответ";
     record.disabled = false;
     record.classList.remove("oral-recording");
     status.textContent = "";
@@ -250,18 +251,19 @@ function answerForm(container, exam, send, refresh) {
     mode = "idle";
   }
   function preview(value) {
+    if (mode !== "idle" || form.inert) return;
+    const supported = input.accept.split(",").some(ext => value.name.toLowerCase().endsWith(ext));
+    if (!supported || !value.size || value.size > exam.max_bytes) {
+      const problem = supported ? "Проверь размер файла. " + limits : "Выбери MP3, WAV, M4A, MP4, OGG или WebM.";
+      error.textContent = problem + (file ? " Предыдущий ответ по-прежнему можно отправить." : "");
+      return;
+    }
+    const next = URL.createObjectURL(value);
     error.textContent = "";
     audio.pause();
     if (url) URL.revokeObjectURL(url);
-    file = url = null;
-    listen.hidden = true;
-    record.textContent = "Записать ответ";
-    if (!value.size || value.size > exam.max_bytes) {
-      error.textContent = "Проверь размер файла. " + limits;
-      return;
-    }
     file = value;
-    url = URL.createObjectURL(file);
+    url = next;
     name.textContent = file.name;
     audio.src = url;
     record.textContent = "Перезаписать";
@@ -284,6 +286,7 @@ function answerForm(container, exam, send, refresh) {
     failed(message) { reset(); error.textContent = message; },
   });
   function toggle() {
+    if (mode === "closed" || form.inert) return;
     if (mode === "recording") {
       record.disabled = true;
       capture.stop();
@@ -309,6 +312,7 @@ function answerForm(container, exam, send, refresh) {
     try {
       await send(blob);
     } catch (err) {
+      if (mode === "closed") return;
       status.textContent = "";
       error.textContent = problem(err);
       if ([403, 409].includes(err.status)) error.append(" ", button("Обновить билет", refresh, "text-link"));
@@ -316,14 +320,20 @@ function answerForm(container, exam, send, refresh) {
     }
   }
   function close() {
+    if (mode === "closed") return;
+    mode = "closed";
     window.removeEventListener("pagehide", close);
     clearInterval(countdown);
     clearTimeout(autoStop);
     capture.dispose();
     audio.pause();
     if (url) URL.revokeObjectURL(url);
+    const pending = file && { file, state: exam.state };
+    file = url = null;
+    return pending;
   }
   window.addEventListener("pagehide", close);
+  if (draft && draft.state === exam.state) preview(draft.file);
   return close;
 }
 
@@ -338,12 +348,16 @@ function review(root, exam) {
   if (exam.moments.length) {
     report.append(node("h3", "Что повторить"), node("p", exam.title));
     for (const moment of exam.moments) {
-      const timed = moment.start !== null;
-      const path = timed ? "transcript?t=" + moment.start : "summary";
-      const item = link("", "#study/lecture/" + exam.lecture_id + "/" + path, "oral-moment");
-      item.append(node("strong", timed ? clock(moment.start) : "Конспект"), node("span", moment.text));
+      const { start, offset, text } = moment;
+      const source = start != null || offset != null;
+      const path = source
+        ? sourceURL({ lecture_id: exam.lecture_id, start, offset, quote: text })
+        : "#study/lecture/" + exam.lecture_id + "/summary";
+      const label = start != null ? clock(start) : source ? "Текст источника" : "Конспект";
+      const item = link("", path, "oral-moment");
+      item.append(node("strong", label), node("span", text));
       report.append(item);
-      if (!timed) report.append(node("small", "В этой лекции нет точных таймкодов."));
+      if (!source) report.append(node("small", "В этой лекции нет точных таймкодов."));
     }
   } else {
     report.append(node("small", "Лекция изменилась. Ссылки на прежнюю версию недоступны."));
@@ -364,9 +378,9 @@ export function showOral(root, options) {
   status.setAttribute("role", "status");
   root.replaceChildren(...(route.id ? [link("← Мои билеты", routeBase)] : []), body, status);
   async function load() {
+    if (!active() || body.inert) return;
     clearTimeout(timer);
-    dispose?.();
-    dispose = null;
+    body.inert = true;
     status.classList.remove("error");
     status.textContent = body.childElementCount ? "" : "Загружаем…";
     try {
@@ -382,6 +396,10 @@ export function showOral(root, options) {
       const path = endpoint + "/" + route.id;
       const exam = await api(path);
       if (!active()) return;
+      // A 409 may mean an unrelated ticket is busy. Keep the local answer
+      // through failed refreshes, and restore it only for the same question.
+      const draft = dispose?.();
+      dispose = null;
       status.textContent = "";
       const heading = node("div", undefined, "extra-row exam-heading");
       heading.append(node("h2", exam.subject_name), node("span", levels[exam.difficulty]));
@@ -420,11 +438,13 @@ export function showOral(root, options) {
           await api(path + "/retry/" + step, { method: "POST" });
         }
         if (active()) await load();
-      }, load);
+      }, load, draft);
     } catch (err) {
       if (!active()) return;
       status.classList.add("error");
       status.replaceChildren(problem(err) + " ", button("Повторить", load, "text-link"));
+    } finally {
+      body.inert = false;
     }
   }
   void load();

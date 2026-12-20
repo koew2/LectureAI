@@ -335,6 +335,51 @@ async def test_legacy_notes_and_current_exam_guide_do_not_invent_offsets(
     assert reopened["moments"] == [] and reopened["feedback"] == MARK
 
 
+@pytest.mark.parametrize("kind", ["document", "photo"])
+async def test_oral_exam_uses_untimed_source_and_persists_exact_position(
+    client: AsyncClient,
+    auth_headers: dict,
+    factory: Factory,
+    settings: Settings,
+    ticket: dict,
+    publish: Mock,
+    speech: Mock,
+    ai: AsyncMock,
+    kind: str,
+) -> None:
+    text = "📚 Введение. " * 1200 + SPOKEN
+    async with factory.begin() as session:
+        await session.execute(update(AudioFile).values(source_kind=kind, duration=None))
+        await session.execute(
+            update(Transcription).values(raw_text=text, clean_text=text, timestamps_json=[])
+        )
+        await session.execute(update(Summary).values(structured_markdown="# Краткие заметки"))
+    url = await _create(client, auth_headers, ticket)
+    for step in (1, 2):
+        response = await client.post(url + f"/answer/{step}", headers=auth_headers, files=AUDIO)
+        assert response.status_code == 202
+        await _run(publish, factory, settings)
+    item = (await client.get(url, headers=auth_headers)).json()
+    assert item["state"] == "completed" and item["quota"]["used"] == 1
+    moment = item["moments"][0]
+    assert moment["start"] is None and moment["offset"] > 0
+    assert SPOKEN in moment["text"]
+    assert text.encode("utf-16-le")[moment["offset"] * 2 :].decode("utf-16-le") == moment["text"]
+    assert (await client.get(url, headers=auth_headers)).json()["moments"] == [moment]
+
+
+async def test_summary_only_legacy_ticket_does_not_link_an_absent_transcript(
+    client: AsyncClient, auth_headers: dict, factory: Factory, ticket: dict
+) -> None:
+    await _create(client, auth_headers, ticket)
+    async with factory.begin() as session:
+        exam = await session.scalar(select(SmartOralExam))
+        await session.execute(update(Transcription).values(clean_text="", timestamps_json=[]))
+        source = await evidence(session, exam, 1000)
+        assert source.moments[0].start is None and source.moments[0].offset is None
+        assert SPOKEN in source.moments[0].text
+
+
 async def test_monthly_student_cap_and_configurable_free_trial(
     client: AsyncClient,
     auth_headers: dict,

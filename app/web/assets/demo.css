@@ -43,7 +43,7 @@
 
 .demo-tabs {
   display: grid;
-  grid-template-columns: 1fr 1.3fr 1fr 1fr;
+  grid-template-columns: 1fr 1.3fr 1fr .65fr 1fr;
   gap: .25rem;
   border-radius: 1rem;
   padding: .25rem;
@@ -154,6 +154,30 @@
 #demo-dialog #demo-answer { margin-top: .75rem; }
 .demo-pagination { margin-top: 1rem; justify-content: space-between; }
 
+.demo-quiz-count { color: var(--accent-ink); font-weight: 610; }
+.demo-quiz-title { margin: .35rem 0 .85rem; }
+.demo-quiz-title:focus, .demo-quiz-feedback:focus { outline: none; }
+.demo-quiz-options { display: grid; gap: .45rem; }
+.demo-quiz-option {
+  min-height: 44px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: .94rem;
+  text-align: left;
+  border: 1px solid var(--outline);
+  border-radius: .82rem;
+  padding: .6rem .9rem;
+  line-height: 1.38;
+}
+.demo-quiz-option:hover:not(:disabled) { background: var(--accent-surface); border-color: var(--accent); }
+.demo-quiz-option:disabled { opacity: 1; color: var(--muted); }
+.demo-quiz-option[data-state="correct"] { background: var(--success-bg); color: var(--success-ink); border-color: var(--success-ink); }
+.demo-quiz-option[data-state="incorrect"] { background: var(--failure-bg); color: var(--failure-ink); border-color: var(--failure-ink); }
+#demo-dialog .demo-quiz-feedback { margin-block: .85rem .5rem; font-size: .92rem; }
+.demo-quiz-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem; }
+.demo-quiz-result { background: var(--accent-surface); border-radius: 1rem; text-align: center; padding: 1.75rem 1rem; }
+.demo-quiz-result .button { margin-top: 1rem; }
+
 .demo-prompts { margin: 1rem 0; }
 .demo-prompts .button[aria-pressed="true"] {
   border-color: var(--accent);
@@ -183,14 +207,17 @@
   #demo-audio { margin-bottom: .65rem; }
   #demo-dialog .demo-summary-head h3 { font-size: 1rem; }
   #demo-summary button { min-height: 36px; }
-  .demo-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .demo-tabs button { font-size: .84rem; padding-inline: .1rem; }
+  .demo-tabs { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .demo-tabs button { grid-column: span 2; font-size: .83rem; padding-inline: .15rem; min-height: 40px; }
+  .demo-tabs button:nth-last-child(-n+2) { grid-column: span 3; }
   .demo-prompts button { flex-grow: 1; }
   #demo-transcript p { gap: .5rem; padding: .45rem .25rem; }
   #demo-transcript button { padding: .4rem; gap: .2rem; }
 }
 
 @media (max-width: 24rem) {
+  .demo-tabs { grid-template-columns: 1fr .8fr 1.2fr 1.2fr .8fr 1fr; }
+  .demo-tabs button { font-size: .76rem; }
   .demo-label .icon { display: none; }
   .demo-label { font-size: .8rem; gap: .25rem; }
   #demo-subject { padding-inline: .2rem; }

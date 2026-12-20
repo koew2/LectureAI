@@ -1,6 +1,6 @@
 import { button, icon, node } from "./study-tools.js";
 import { languageName } from "./lecture-tools.js";
-import { focusRow, noteBlocks, renderNotes, styleSelection } from "./material-notes-format.js";
+import { focusRow, noteBlocks, noteSections, renderNotes, styleSelection } from "./material-notes-format.js";
 import { showTopicMap, topicMap } from "./material-notes-map.js";
 import { createSpeech } from "./material-notes-speech.js";
 
@@ -8,11 +8,26 @@ const languages = ["en", "ru", "de", "fr", "es", "it", "pt", "zh", "ja", "ko", "
 const draftPrefix = (userId) => "lectureai:notes:" + userId + ":";
 const volatileDrafts = new Map();
 
+function warnBeforeExit(event) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+function storeInMemory(key, draft) {
+  // The warning must survive navigation away from the editor in this tab.
+  if (draft) {
+    volatileDrafts.set(key, draft);
+    window.addEventListener("beforeunload", warnBeforeExit);
+  } else if (volatileDrafts.delete(key) && !volatileDrafts.size) {
+    window.removeEventListener("beforeunload", warnBeforeExit);
+  }
+}
+
 // Keep unsent changes scoped to this account and tab. A blocked or full storage
 // must not discard the editor on a route change while the page is still open.
 export function clearNotesDrafts(userId) {
   const prefix = draftPrefix(userId);
-  for (const key of volatileDrafts.keys()) if (key.startsWith(prefix)) volatileDrafts.delete(key);
+  for (const key of volatileDrafts.keys()) if (key.startsWith(prefix)) storeInMemory(key, null);
   try {
     for (const key of Object.keys(sessionStorage)) {
       if (key.startsWith(prefix)) sessionStorage.removeItem(key);
@@ -33,16 +48,15 @@ function writeDraft(key, draft) {
   try {
     if (draft) sessionStorage.setItem(key, JSON.stringify(draft));
     else sessionStorage.removeItem(key);
-    volatileDrafts.delete(key);
+    storeInMemory(key, null);
     return true;
   } catch {
-    if (draft) volatileDrafts.set(key, draft);
-    else volatileDrafts.delete(key);
-    return false;
+    storeInMemory(key, draft);
+    return !draft;
   }
 }
 
-function buildEditor({ root, lecture, key, submit, close, signal }) {
+function buildEditor({ root, lecture, key, submit, close }) {
   const editor = node("div", undefined, "note-editor");
   editor.hidden = true;
   const tools = node("div", undefined, "note-format");
@@ -106,11 +120,6 @@ function buildEditor({ root, lecture, key, submit, close, signal }) {
     if (event.code === "KeyS") save.click();
     if (event.code === "KeyB") apply("**");
   });
-  window.addEventListener("beforeunload", (event) => {
-    if (!volatileDrafts.has(key)) return;
-    event.preventDefault();
-    event.returnValue = true;
-  }, { signal });
   actions.append(save, toggle, cancel);
   editor.append(compare, tools, input, preview, hint, actions);
   root.append(editor);
@@ -195,7 +204,7 @@ export function mountNotes({ root, lecture, userId, features, save, translate, o
   translation.append(language, send);
   tools.append(edit, listen, translateToggle, map);
   root.replaceChildren(tools, resume, translation, versions, exportHelp, speechPanel, notice, copy);
-  const editor = buildEditor({ root, lecture, key, submit, close: () => show("saved"), signal });
+  const editor = buildEditor({ root, lecture, key, submit, close: () => show("saved") });
   const speech = createSpeech(listen, speechPanel, () => ({ blocks, rowAt, language: copy.lang }), signal);
   let blocks;
   let rows;
@@ -248,14 +257,11 @@ export function mountNotes({ root, lecture, userId, features, save, translate, o
     translateToggle.hidden = view === "generated";
     copy.lang = view === "translation" ? translated.language : originalLanguage;
     const text = view === "translation" ? translated.text : view === "generated" ? notes.original : notes.text;
-    blocks = noteBlocks(text);
-    // The legacy recovery path appended these exact bullets to a heading-only
-    // response. Read and search them once, and keep the player's list visible.
-    const points = lecture.summary.key_points_json;
-    const repeated = view !== "translation" && text === notes.original && points.length &&
-      root.parentElement?.querySelector("#key-points") && points.every((point) => !point.includes("\n")) &&
-      text.endsWith("\n\n" + points.map((point) => "- " + point).join("\n"));
-    rows = renderNotes(copy, repeated ? blocks.slice(0, -points.length) : blocks);
+    const separatePoints = view !== "translation" && text === notes.original &&
+      root.parentElement?.querySelector("#key-points");
+    const sections = noteSections(text, separatePoints ? lecture.summary.key_points_json : []);
+    blocks = sections.blocks;
+    rows = renderNotes(copy, sections.body);
   }
   async function submit(text, stale) {
     if (stale && !confirm("Заменить текущую версию конспекта текстом черновика?")) return;

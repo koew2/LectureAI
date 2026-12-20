@@ -1,10 +1,38 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  attemptId, durationLabel, lectureCount, libraryQuery, studyRoute,
+  attemptId, durationLabel, lectureCount, libraryQuery, privateStudyLink, studyRoute,
 } from "../app/web/assets/study-tools.js";
 
 const id = "619d170c-72fc-4221-8c47-59b77fb69e27";
+
+test("Ссылки из курса сохраняют позицию в тексте или время в аудио", () => {
+  const path = "#study/lecture/" + id + "/transcript";
+  assert.deepEqual(studyRoute(path + "?offset=0&length=25"), {
+    page: "lecture", id, tab: "transcript", offset: 0, length: 25,
+  });
+  assert.equal(studyRoute(path + "?offset=7&length=2&t=3.25").time, 3.25);
+  for (const suffix of ["offset=-1&length=5", "offset=0&length=0", "offset=1e2&length=4", "offset=12"]) {
+    assert.equal(studyRoute(path + "?" + suffix).offset, undefined);
+  }
+});
+
+test("Все действующие ссылки кабинета можно восстановить после входа", () => {
+  for (const path of ["home", "billing", "referrals", "upload?subject=" + id, "lecture/" + id + "/chat", "smart/oral", "exams"]) {
+    assert.ok(privateStudyLink("#study/" + path));
+  }
+  for (const hash of ["#pricing", "#study/", "#study/lecture/abc", "#study/unknown", "#study/__proto__"]) {
+    assert.equal(privateStudyLink(hash), false);
+  }
+});
+
+test("Ссылки на тип загрузки разрешают только существующие инструменты", () => {
+  for (const source of ["recorder", "document", "photo"]) {
+    assert.equal(studyRoute("#study/upload?source=" + source).source, source);
+  }
+  assert.equal(studyRoute("#study/upload?source=other").source, undefined);
+  assert.equal(studyRoute("#study/lectures?source=photo").source, undefined);
+});
 
 test("Сохранённая ссылка открывает тест конкретной лекции, неизвестная вкладка — конспект", () => {
   assert.deepEqual(studyRoute("#study/lecture/" + id + "/quiz"), { page: "lecture", id, tab: "quiz" });

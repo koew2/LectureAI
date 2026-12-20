@@ -24,3 +24,9 @@ def remove_labels(text: str) -> str:
 
 def has_reference(text: str) -> bool:
     return _UNVERIFIED.search(text) is not None
+
+
+def text_offset(text: str, quote: str) -> int:
+    """Translate a verified excerpt position into the browser's UTF-16 code units."""
+    start = text.index(quote)
+    return len(text[:start].encode("utf-16-le")) // 2

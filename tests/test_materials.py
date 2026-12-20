@@ -3,7 +3,7 @@
 import asyncio
 import csv
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import UTC, date, datetime
 from io import BytesIO, StringIO
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
@@ -118,6 +118,39 @@ async def test_photo_source_is_normalized_private_and_limited(
     other = await register_and_login(student, "photo@example.com")
     student.headers["Authorization"] = "Bearer " + other["access_token"]
     assert (await student.get(path)).status_code == 404
+
+
+async def test_search_distinguishes_formulas_and_paired_markup_before_paging(
+    student: AsyncClient, factory: Factory, settings: Settings
+) -> None:
+    first = (await upload(student, "Алгебра.txt")).json()["id"]
+    await finish(first, factory, settings, "Пример **x2** и ==итог==")
+    second = (await upload(student, "Физика.txt")).json()["id"]
+    await finish(
+        second,
+        factory,
+        settings,
+        "Пример x**2 и **итог**\n\n| Точка | Путь |\n|---|---|\n| Мост | 150 |",
+    )
+    # SQLite timestamps can tie within one second. Force the false positive
+    # ahead of the actual match even when the UUID tie-breaker changes.
+    async with factory.begin() as session:
+        original = await session.get(AudioFile, UUID(first))
+        assert original
+        original.created_at = datetime(2020, 1, 1, tzinfo=UTC)
+
+    async def ids(term: str, offset: int = 0) -> list[str]:
+        r = await student.get(FILES, params={"q": term, "limit": 1, "offset": offset})
+        assert r.status_code == 200
+        return [row["id"] for row in r.json()]
+
+    assert await ids("x2") == [first]
+    assert await ids("x**2 и итог") == [second]
+    assert await ids("итог", 1) == [first]
+    assert await ids("==итог==") == []
+    assert await ids("физика") == [second]
+    assert await ids("Мост 150") == [second]
+    assert await ids("|---|") == []
 
 
 async def test_documents_in_library_search_edits_regeneration_and_exports(

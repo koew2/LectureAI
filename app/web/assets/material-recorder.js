@@ -4,6 +4,17 @@ import { button, node } from "./study-tools.js";
 
 const rate = 16000;
 const headerSize = 44;
+const volatileDrafts = new Map();
+
+function warnBeforeExit(event) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+function forgetVolatileDraft(owner) {
+  volatileDrafts.delete(owner);
+  if (!volatileDrafts.size) window.removeEventListener("beforeunload", warnBeforeExit);
+}
 
 export function frameLimit(maxSeconds, maxBytes) {
   return Math.max(0, Math.floor(Math.min(maxSeconds * rate,
@@ -49,7 +60,16 @@ function database() {
 function transaction(db, mode, action) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction("parts", mode);
-    const request = action(tx.objectStore("parts"));
+    let request;
+    try {
+      request = action(tx.objectStore("parts"));
+    } catch (error) {
+      // A synchronous error midway through restoring a draft must roll back
+      // the entire replacement, including the first delete.
+      tx.abort();
+      reject(error);
+      return;
+    }
     tx.oncomplete = () => resolve(request.result);
     tx.onabort = () => reject(tx.error);
   });
@@ -77,12 +97,13 @@ function permissionError(error, camera = false) {
     : "Не удалось подключиться к " + device + ". Проверь устройство и попробуй снова.";
 }
 
-function recording({ root, onReady, onClear, onError }, {
+function recording({ root, onReady, onClear, onError, hasLecture }, {
   userId, maxSeconds, maxBytes, photosEnabled, maxPhotos = 20, maxPhotoBytes = 12 * 1024 ** 2,
 }) {
   const owner = String(userId);
   const limit = frameLimit(maxSeconds, maxBytes);
   let db, range, lock, storageFailed = false;
+  const writes = new Set();
   let closed = false, busy = false, phase = "loading";
   let chunks = [], pending = [], frames = 0, photos = [];
   let mic = null, camera = null, readingPhoto = false, chosenTime;
@@ -168,7 +189,9 @@ function recording({ root, onReady, onClear, onError }, {
     cancel.hidden = !waiting;
     preview.hidden = download.hidden = reset.hidden = !ready;
     reset.disabled = readingPhoto;
-    hint.textContent = receipt
+    hint.textContent = receipt?.quote && receipt.photosSent
+      ? "Черновик сохранён до подтверждения. Нажми «Рассчитать стоимость», чтобы вернуться к оформлению."
+      : receipt
       ? "Аудио уже отправлено. Повтори отправку для сохранения снимков. Дозапись создаст новую лекцию."
       : frames >= limit
       ? "Достигнут лимит записи. Отправь её на обработку или скачай файл."
@@ -212,35 +235,49 @@ function recording({ root, onReady, onClear, onError }, {
     });
   }
 
+  function preserveDraft() {
+    if (!frames || !storageFailed) return;
+    volatileDrafts.set(owner, { chunks, photos, frames, uploadKey, receipt, lock });
+    window.addEventListener("beforeunload", warnBeforeExit);
+  }
+
   function backupError() {
     storageFailed = true;
-    storage.textContent = "Автосохранение недоступно. Не закрывай страницу, скачай WAV после записи.";
+    preserveDraft();
+    storage.textContent = "Черновик доступен до перезагрузки этой вкладки. Скачай WAV после записи.";
     if (!closed) render();
   }
 
-  function save(key, part) {
+  function persist(action) {
     if (!db || storageFailed) return;
-    transaction(db, "readwrite", store => store.put(part, [owner, key])).catch(backupError);
+    const write = transaction(db, "readwrite", action).catch(backupError);
+    writes.add(write);
+    write.then(() => writes.delete(write));
+    return write;
+  }
+
+  function savePhotos() {
+    if (receipt) receipt.photosSent = false;
+    persist(store => {
+      if (receipt) store.put(receipt, [owner, -1]);
+      return store.put(photos, [owner, 0]);
+    });
   }
 
   async function sendDraft(send) {
     // Persist the attempt before the network call, including an interrupted first response.
     if (!uploadKey) {
       uploadKey = { request: attemptId(), frames };
-      if (db && !storageFailed) {
-        await transaction(db, "readwrite", store => store.put(uploadKey, [owner, -2])).catch(backupError);
-      }
+      await persist(store => store.put(uploadKey, [owner, -2]));
     }
     return send({ request: uploadKey.request, receipt, photos: [...photos], remember, clear });
   }
 
-  async function remember(result) {
-    receipt = result ? { id: result.id, quote: result.minutes != null, frames } : null;
+  async function remember(result, photosSent = false) {
+    receipt = result ? { id: result.id, quote: result.minutes != null, frames, photosSent } : null;
     if (!closed) render();
-    if (!db || storageFailed) return;
     const key = [owner, -1];
-    await transaction(db, "readwrite", store =>
-      receipt ? store.put(receipt, key) : store.delete(key)).catch(backupError);
+    await persist(store => receipt ? store.put(receipt, key) : store.delete(key));
   }
 
   function flush() {
@@ -248,7 +285,7 @@ function recording({ root, onReady, onClear, onError }, {
     const chunk = new Blob(pending);
     pending = [];
     chunks.push(chunk);
-    save(chunks.length, chunk);
+    persist(store => store.put(chunk, [owner, chunks.length]));
   }
 
   function receive({ data }) {
@@ -259,11 +296,12 @@ function recording({ root, onReady, onClear, onError }, {
     if (receipt) void remember(null);
     if (uploadKey) {
       uploadKey = null;
-      if (db && !storageFailed) {
-        transaction(db, "readwrite", store => store.delete([owner, -2])).catch(backupError);
-      }
+      persist(store => store.delete([owner, -2]));
     }
-    if (first) render();
+    if (first) {
+      preserveDraft();
+      render();
+    }
     displaySignal(samples);
     if (pending.length >= 25) flush();
     if (frames >= limit) finish();
@@ -430,7 +468,7 @@ function recording({ root, onReady, onClear, onError }, {
       link.append(img, node("span", label));
       const remove = button("×", () => {
         photos = photos.filter(p => p !== photo);
-        save(0, photos);
+        savePhotos();
         showPhotos();
       }, "button");
       remove.setAttribute("aria-label", "Убрать фото в " + label);
@@ -463,7 +501,7 @@ function recording({ root, onReady, onClear, onError }, {
       }
       flush();
       photos.push({ file: copy, seconds });
-      save(0, photos);
+      savePhotos();
       showPhotos();
     } catch {
       if (!closed) onError("Не удалось прочитать снимок. Выбери другое изображение.");
@@ -482,6 +520,7 @@ function recording({ root, onReady, onClear, onError }, {
     chunks = [];
     frames = 0;
     photos = [];
+    forgetVolatileDraft(owner);
     peaks.fill(0);
     displaySignal([]);
     phase = "idle";
@@ -506,18 +545,37 @@ function recording({ root, onReady, onClear, onError }, {
     render();
     try {
       // Reopening in this tab must wait for the browser to relinquish our own previous lock.
-      lock = previousRelease.then(() => closed ? null : lockDraft(owner));
+      lock = previousRelease.then(() => {
+        if (closed) return null;
+        // Keep a volatile draft's lock across page changes in this tab, so
+        // recovery cannot overwrite a newer draft started by a different tab.
+        return volatileDrafts.get(owner)?.lock ?? lockDraft(owner);
+      }).catch(() => () => {}); // Private browsing may disable the Locks API too.
       const release = await lock;
       if (closed) return;
       if (!release) {
-        const message = "Диктофон уже открыт в другой вкладке. Закрой её и открой диктофон снова.";
+        const message = "Диктофон занят в другой вкладке. Сохрани запись там и открой диктофон снова.";
         panel.replaceChildren(node("p", message));
         return;
       }
+      // A quota error can leave only the first part of a recording on disk.
+      // Use the entire in-tab draft, even if IndexedDB still cannot open.
+      const backup = volatileDrafts.get(owner);
+      if (backup) ({ chunks, photos, frames, uploadKey, receipt } = backup);
       db = await database();
       if (closed) return db.close();
       range = IDBKeyRange.bound([owner], [owner, []]);
-      const parts = await transaction(db, "readonly", store => store.getAll(range));
+      if (backup) {
+        await persist(store => {
+          store.delete(range);
+          if (uploadKey) store.put(uploadKey, [owner, -2]);
+          if (receipt) store.put(receipt, [owner, -1]);
+          chunks.forEach((chunk, index) => store.put(chunk, [owner, index + 1]));
+          return store.put(photos, [owner, 0]);
+        });
+        if (!storageFailed) forgetVolatileDraft(owner);
+      }
+      const parts = backup ? [] : await transaction(db, "readonly", store => store.getAll(range));
       if (closed) return;
       for (const part of parts) {
         if (Array.isArray(part)) photos = part;
@@ -532,6 +590,12 @@ function recording({ root, onReady, onClear, onError }, {
     } catch {
       if (closed) return;
       backupError();
+    }
+    if (receipt?.quote && receipt.photosSent && hasLecture) {
+      const published = await hasLecture(receipt.id);
+      if (closed) return;
+      if (published) await clear();
+      if (closed) return;
     }
     window.addEventListener("pagehide", pageHidden);
     if (frames) {
@@ -554,8 +618,12 @@ function recording({ root, onReady, onClear, onError }, {
     root.hidden = true;
     root.replaceChildren();
     // Keep ownership until the in-flight response is saved, even after a route/account change.
-    return transfer.then(() => {
+    return transfer.then(async () => {
+      // A final chunk can still fail after the user has left the recorder.
+      await Promise.all(writes);
+      preserveDraft();
       db?.close();
+      if (volatileDrafts.has(owner)) return;
       return lock.then(release => release?.(), () => {});
     });
   }

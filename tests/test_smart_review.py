@@ -154,6 +154,31 @@ async def test_existing_progress_and_local_midnight(
     assert len(unmarked["recent"]) == 1
 
 
+@pytest.mark.parametrize("age_days", [1, 7])
+async def test_editing_notes_preserves_legacy_card_schedule(
+    client: AsyncClient, auth_headers: dict[str, str], factory: Factory, age_days: int
+) -> None:
+    lecture, _ = await _lecture(factory, studied=(True,))
+    async with factory.begin() as session:
+        record = await session.get(AudioFile, lecture)
+        record.updated_at = datetime.now(UTC) - timedelta(days=age_days)
+    path = f"/api/v1/lectures/{lecture}"
+    initial = (await client.get(path, headers=auth_headers)).json()
+    before = (await client.get(API, headers=auth_headers)).json()
+    assert before["due"] == int(age_days >= 3)
+    edited = await client.put(
+        f"/api/v1/materials/{lecture}/notes",
+        headers=auth_headers,
+        json={"text": "# Мои заметки", "version": initial["notes"]["version"]},
+    )
+    assert edited.status_code == 200 and edited.json()["version"] != initial["notes"]["version"]
+    current = (await client.get(path, headers=auth_headers)).json()
+    assert current["notes"] == edited.json()
+    assert current["updated_at"] == initial["updated_at"]
+    after = (await client.get(API, headers=auth_headers)).json()
+    assert after["due"] == before["due"] and after["next_at"] == before["next_at"]
+
+
 async def test_retired_question_hidden_but_answer_history_preserved(
     client: AsyncClient, auth_headers: dict[str, str], factory: Factory
 ) -> None:

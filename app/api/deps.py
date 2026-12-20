@@ -25,6 +25,11 @@ DOCS_COOKIE = "eduflow_docs"
 BROWSER_COOKIE = "eduflow_session"
 
 
+def cookie_name(name: str, settings: Settings) -> str:
+    """Keep the original site signed in when a sandbox shares its host on another port."""
+    return name if settings.billing_mode == "off" else f"{name}_{settings.billing_mode}"
+
+
 def unauthorized() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -66,7 +71,8 @@ async def cookie_user(
     request: Request, session: AsyncSession, settings: Settings, *, browser: bool
 ) -> User | None:
     """Resolve the same live, revocable session for the web app and its docs."""
-    token = request.cookies.get(BROWSER_COOKIE if browser else DOCS_COOKIE)
+    name = cookie_name(BROWSER_COOKIE if browser else DOCS_COOKIE, settings)
+    token = request.cookies.get(name)
     if not token:
         return None
     try:
@@ -97,7 +103,7 @@ async def require_docs_admin(
         require_admin(await get_current_user(access_token, session, settings, request), settings)
         return
 
-    browser = BROWSER_COOKIE in request.cookies
+    browser = cookie_name(BROWSER_COOKIE, settings) in request.cookies
     user = await cookie_user(request, session, settings, browser=browser)
     if user is None or (browser and not is_admin(user, settings)):
         raise unauthorized()

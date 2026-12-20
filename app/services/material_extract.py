@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from io import BytesIO
 from pathlib import Path
@@ -76,25 +77,32 @@ def extract_photo_text(data: bytes) -> str:
     _validate_size(data, photo=True)
     if not data.startswith(b"\xff\xd8\xff") or not data.endswith(b"\xff\xd9"):
         raise MaterialError(_BAD_PHOTO)
+    # Automatic page layout ignores many diagram strokes and notebook rules.
+    # Very short labels sometimes need single-block mode, within the same budget.
+    deadline = time.monotonic() + 30
     try:
-        result = subprocess.run(
-            ["tesseract", "stdin", "stdout", "-l", "rus+eng", "--psm", "6"],
-            input=data,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=30,
-            env={**_decoder_env(), "OMP_THREAD_LIMIT": "1"},
-            check=False,
-        )
+        for mode in ("3", "6"):
+            result = subprocess.run(
+                ["tesseract", "stdin", "stdout", "-l", "rus+eng", "--psm", mode],
+                input=data,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=max(0.0, deadline - time.monotonic()),
+                env={**_decoder_env(), "OMP_THREAD_LIMIT": "1"},
+                check=False,
+            )
+            if result.returncode:
+                raise MaterialError("Сервис распознавания фото временно недоступен.")
+            text = result.stdout.decode("utf-8", errors="replace")
+            if any(char.isalnum() for char in text):
+                return _checked_text(text, _UNREADABLE)
     except FileNotFoundError:
         raise MaterialError("На сервере не установлен Tesseract для распознавания фото.") from None
     except subprocess.TimeoutExpired:
         raise MaterialError("Распознавание заняло слишком много времени. Уменьшите фото.") from None
     except OSError:
         raise MaterialError("Не удалось запустить распознавание фото. Повторите позже.") from None
-    if result.returncode:
-        raise MaterialError("Сервис распознавания фото временно недоступен.")
-    return _checked_text(result.stdout.decode("utf-8", errors="replace"), _UNREADABLE)
+    raise MaterialError(_UNREADABLE)
 
 
 def extract_material(path: Path) -> str:

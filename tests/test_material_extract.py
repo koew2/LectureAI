@@ -181,6 +181,8 @@ def test_ocr_uses_normalized_bytes_and_handles_interruption(
     monkeypatch.setattr(subprocess, "run", run)
     run.return_value = subprocess.CompletedProcess([], 0, stdout="Тема 1\n".encode())
     assert extract_photo_text(jpeg) == "Тема 1"
+    assert run.call_count == 1
+    assert run.call_args.args[0][-2:] == ["--psm", "3"]
     assert run.call_args.args[0][:3] == ["tesseract", "stdin", "stdout"]
     assert "rus+eng" in run.call_args.args[0]
     assert run.call_args.kwargs["input"] == jpeg
@@ -189,6 +191,15 @@ def test_ocr_uses_normalized_bytes_and_handles_interruption(
     run.return_value.stdout = b"  \n"
     with pytest.raises(MaterialError, match="чёткий снимок"):
         extract_photo_text(jpeg)
+    run.reset_mock()
+    run.side_effect = [
+        subprocess.CompletedProcess([], 0, stdout=b" | --- "),
+        subprocess.CompletedProcess([], 0, stdout="Тема 2".encode()),
+    ]
+    assert extract_photo_text(jpeg) == "Тема 2"
+    first, fallback = run.call_args_list
+    assert fallback.args[0][-2:] == ["--psm", "6"]
+    assert 0 < fallback.kwargs["timeout"] <= first.kwargs["timeout"] <= 30
     run.side_effect = subprocess.TimeoutExpired("tesseract", 30)
     with pytest.raises(MaterialError, match="Уменьшите фото"):
         extract_photo_text(jpeg)

@@ -158,7 +158,7 @@ async def catalog(
     ).all()
     return Catalog(
         quota=await allowance(session, settings, user.id, datetime.now(UTC)),
-        plans_enabled=settings.billing_mode != "off",
+        plans_enabled=settings.plans_visible,
         items=[_attempt(exam) for exam in rows[:20]],
         more=len(rows) > 20,
     )
@@ -191,7 +191,7 @@ async def start(
     return _attempt(exam)
 
 
-@router.get("/{exam_id}")
+@router.get("/{exam_id}", response_model_exclude_unset=True)
 async def get_attempt(
     exam_id: UUID, user: CurrentUser, session: SessionDep, settings: SettingsDep
 ) -> Details:
@@ -214,7 +214,7 @@ async def get_attempt(
         max_seconds=min(MAX_SECONDS, settings.max_audio_seconds),
         max_bytes=min(MAX_BYTES, settings.max_upload_bytes),
         quota=await allowance(session, settings, user.id, datetime.now(UTC)),
-        plans_enabled=settings.billing_mode != "off",
+        plans_enabled=settings.plans_visible,
     )
 
 

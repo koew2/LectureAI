@@ -27,6 +27,7 @@ from tests.test_exams import completion as completion
 from tests.test_exams import publish as publish
 from tests.test_exams import selection as selection
 from tests.test_postgres import postgres_factory as postgres_factory
+from tests.test_progress import _lecture
 
 Factory = async_sessionmaker[AsyncSession]
 PATH = "/api/v1/smart/plan"
@@ -203,6 +204,27 @@ async def test_short_budget_exam_day_expiry_and_retake_date(
     assert retake["schedule"]["remaining_today"] == 10
     assert [t["kind"] for t in _tasks(retake)] == ["recap"]
     assert (await client.post(PATH, headers=auth_headers, json=prefs)).status_code == 422
+
+
+@pytest.mark.parametrize("results", [(), (2,)])
+async def test_legacy_notes_only_offer_a_quiz_if_the_saved_one_is_readable(
+    client: AsyncClient, auth_headers: dict, factory: Factory, results: tuple[int, ...]
+) -> None:
+    lecture, _ = await _lecture(factory, results=results)
+    path = f"/api/v1/lectures/{lecture}"
+    for blank in (False, True):
+        if blank:
+            async with factory.begin() as session:
+                session.add(
+                    Transcription(file_id=lecture, raw_text="", clean_text="  ", timestamps_json=[])
+                )
+        item = (await client.get(path, headers=auth_headers)).json()
+        assert item["summary"]["flashcards"] and item["notes"]["text"]
+        assert item["quiz_available"] is bool(results)
+        saved = (await client.get(path + "/quiz", headers=auth_headers)).json()
+        assert bool(saved) is item["quiz_available"]
+        if saved:
+            assert saved["latest"]["score"] == 50
 
 
 async def test_invalid_input_and_legacy_unfiled_notes_with_no_transcript(

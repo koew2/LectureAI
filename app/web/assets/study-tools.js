@@ -17,9 +17,17 @@ export function studyRoute(hash) {
   }
   if (page === "lecture" && uuid.test(id)) {
     const valid = ["summary", "transcript", "cards", "quiz", "chat"];
-    const stamp = new URLSearchParams(params).get("t");
-    if (tab === "transcript" && /^\d{1,8}(?:\.\d+)?$/.test(stamp)) {
-      return { page, id, tab, time: Number(stamp) };
+    const query = new URLSearchParams(params);
+    if (tab === "transcript") {
+      const stamp = query.get("t");
+      if (/^\d{1,8}(?:\.\d+)?$/.test(stamp)) {
+        return { page, id, tab, time: Number(stamp) };
+      }
+      const offset = query.get("offset");
+      const length = query.get("length");
+      if (/^\d{1,9}$/.test(offset) && /^[1-9]\d{0,5}$/.test(length)) {
+        return { page, id, tab, offset: Number(offset), length: Number(length) };
+      }
     }
     return { page, id, tab: valid.includes(tab) ? tab : "summary" };
   }
@@ -28,12 +36,20 @@ export function studyRoute(hash) {
   const filter = new URLSearchParams(params);
   const subject = filter.get("subject");
   if (listPages.includes(page) || page === "upload") {
-    return {
+    const result = {
       page, subject: subject === "none" || uuid.test(subject) ? subject : "",
       q: (filter.get("q") || "").slice(0, 255),
     };
+    const source = filter.get("source");
+    if (page === "upload" && ["recorder", "document", "photo"].includes(source)) result.source = source;
+    return result;
   }
   return { page };
+}
+
+export function privateStudyLink(hash) {
+  const path = hash.split("?")[0].split("/");
+  return path[0] === "#study" && path[1] === studyRoute(hash).page;
 }
 
 export function libraryQuery({ page, subject, q }, offset = 0, limit = 30) {

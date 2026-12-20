@@ -27,7 +27,7 @@ async function acceptedRecording(api, receipt, current) {
     throw error;
   }
   if (account.payments.some(item => item.quote_id === receipt.id && item.status === "pending")) {
-    throw new Error("Запись ожидает оплаты. После подтверждения повтори отправку снимков.");
+    throw new Error("Запись ожидает оплаты. Продолжи в разделе «Тариф и баланс».");
   }
   return account.quotes.find(quote => quote.id === receipt.id);
 }
@@ -37,6 +37,10 @@ export async function sendRecording({ api, data, feedback, current }, draft) {
   if (draft.receipt) {
     result = await acceptedRecording(api, draft.receipt, current);
     if (!current()) return;
+    if (result && draft.receipt.photosSent) {
+      if (result.minutes == null) await draft.clear();
+      return result;
+    }
     if (!result) await draft.remember(null);
   }
   if (!result && current()) {
@@ -64,7 +68,11 @@ export async function sendRecording({ api, data, feedback, current }, draft) {
         " Повтори отправку снимков.");
     }
   }
-  if (current()) await draft.clear();
+  if (!current()) return;
+  // A quote can expire without ever becoming a lecture. Keep the local original
+  // and its photos until the server confirms the lecture exists.
+  if (result.minutes != null) await draft.remember(result, true);
+  else await draft.clear();
   return result;
 }
 
@@ -83,6 +91,15 @@ export function createMaterialUpload({ api, options, feedback, metered }) {
   let accountRevision = 0;
   const recorder = createRecorder({
     root: el("material-recorder"),
+    async hasLecture(id) {
+      try {
+        const signal = AbortSignal.timeout?.(5000);
+        return (await api("/lectures/" + id, { signal })).id === id;
+      } catch {
+        // The quote may be pending or expired, or the server may be offline.
+        return false;
+      }
+    },
     onReady(file) { recorded = file; submit.disabled = busy; },
     onClear() { recorded = null; submit.disabled = mode === "recorder" || busy; },
     onError(message) { feedback(message, true); },
@@ -113,8 +130,24 @@ export function createMaterialUpload({ api, options, feedback, metered }) {
       : limitText(config);
   }
 
-  async function change(kind) {
+  function rememberSelection(name, value) {
+    // A hashchange would reopen the screen and interrupt an active recording.
+    const [path, query] = location.hash.split("?");
+    if (!owner || path !== "#study/upload") return;
+    const params = new URLSearchParams(query);
+    if (value) params.set(name, value);
+    else params.delete(name);
+    const hash = path + (params.size ? "?" + params : "");
+    if (location.hash !== hash) history.replaceState(history.state, "", hash);
+  }
+
+  el("upload-subject").addEventListener("change", event => {
+    rememberSelection("subject", event.currentTarget.value);
+  });
+
+  async function change(kind, manual = false) {
     if (busy || !owner) return;
+    if (manual) rememberSelection("source", kind === "audio" ? "" : kind);
     const turn = ++revision;
     select(kind);
     if (kind === "audio") return;
@@ -147,16 +180,20 @@ export function createMaterialUpload({ api, options, feedback, metered }) {
   for (const tab of choices) tab.addEventListener("click", () => {
     if (mode !== tab.dataset.kind || (submit.disabled && !recorder.hasDraft &&
         !el("material-recorder").querySelector('[data-phase="recording"],[data-phase="waiting"]'))) {
-      void change(tab.dataset.kind);
+      void change(tab.dataset.kind, true);
     }
   });
 
   return {
-    page(userId, visible) {
+    page(userId, visible, source) {
       if (userId !== owner) accountRevision++;
       owner = userId;
       revision++;
       tabs.hidden = !owner;
+      if (owner && visible && source) {
+        void change(source);
+        return;
+      }
       if (!owner || !visible || mode !== "audio") select("audio");
     },
     get file() { return mode === "recorder" ? recorded : input.files[0]; },

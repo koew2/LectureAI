@@ -1,4 +1,4 @@
-"""Private sandbox checkouts and verified payment notifications."""
+"""Public plan comparison, stateless demo and private sandbox checkouts."""
 
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -8,18 +8,23 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
+from app.api.auth import browser_request
 from app.api.deps import CurrentUser, SessionDep, SettingsDep
 from app.checkout_models import Payment, Quote
 from app.schemas import UploadResponse
 from app.services.billing import account_info, plan_allows_exams
 from app.services.checkout import (
+    SimulatedStatus,
+    checked_allowance,
     create_order,
     offer,
     prices,
     refresh_payment,
+    simulate_outcome,
     start_with_minutes,
     utc,
 )
+from app.services.materials import FREE_DOCUMENTS
 from app.services.rate_limit import get_rate_limiter
 from app.services.smart_access import oral_limit, tier_meets
 
@@ -44,10 +49,13 @@ async def rate_limit(request: Request, settings: SettingsDep, user: CurrentUser)
 private = APIRouter(dependencies=[Depends(enabled), Depends(rate_limit)])
 
 
-class Purchase(BaseModel):
+class ProductSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     product: Literal["student", "pro", "single"]
     price: int = Field(strict=True, gt=0)
+
+
+class Purchase(ProductSelection):
     request_id: UUID
     quote_id: UUID | None = None
 
@@ -55,6 +63,16 @@ class Purchase(BaseModel):
 class Simulate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     outcome: Literal["success", "cancel", "failure"]
+
+
+class PreviewRequest(ProductSelection, Simulate):
+    """A demo choice without credentials, order IDs or a real quote."""
+
+
+class PreviewResult(ProductSelection):
+    status: SimulatedStatus
+    minutes: int
+    questions: int
 
 
 class ProviderObject(BaseModel):
@@ -93,12 +111,10 @@ def receipt(item: Payment) -> Receipt:
 
 @router.get("/plans")
 async def catalog(settings: SettingsDep) -> dict[str, Any]:
-    if settings.billing_mode == "off":
+    if not settings.plans_visible:
         return {"mode": "off", "plans": []}
-    return {
+    result: dict[str, Any] = {
         "mode": settings.billing_mode,
-        "referral_bonus_minutes": settings.referral_bonus_minutes,
-        "referral_count_trial": settings.referral_count_trial,
         "plans": [
             {
                 "id": name,
@@ -110,6 +126,11 @@ async def catalog(settings: SettingsDep) -> dict[str, Any]:
                 "oral_limit": oral_limit(settings, name),
                 "course_tutor": tier_meets(name, settings.smart_tutor_min_plan),
                 "personal_plan": tier_meets(name, settings.smart_plan_min_plan),
+                "documents_limit": FREE_DOCUMENTS if name == "free" else None,
+                "photos": tier_meets(name, "student"),
+                "maps": tier_meets(name, "student"),
+                "translate": tier_meets(name, "student"),
+                "speech": name == "pro",
                 "extras": True,
             }
             for name, (price, minutes, questions) in prices(settings).items()
@@ -117,7 +138,37 @@ async def catalog(settings: SettingsDep) -> dict[str, Any]:
         ],
         "single_price": settings.billing_single_price,
         "single_max_minutes": settings.billing_single_max_minutes,
+        "max_audio_seconds": settings.max_audio_seconds,
     }
+    if settings.billing_mode == "off":
+        result["demo_url"] = settings.billing_demo_url
+    else:
+        result["referral_bonus_minutes"] = settings.referral_bonus_minutes
+        result["referral_count_trial"] = settings.referral_count_trial
+        if settings.billing_mode == "demo" and settings.billing_main_url:
+            result["main_url"] = settings.billing_main_url
+            result["test_mail"] = settings.smtp_host == "mailpit"
+    return result
+
+
+def require_demo(request: Request, settings: SettingsDep) -> None:
+    if settings.billing_mode != "demo":
+        raise HTTPException(404, "Simulation disabled")
+    if not browser_request(request):
+        raise HTTPException(403, "Browser header required")
+
+
+@router.post("/preview", dependencies=[Depends(require_demo)])
+async def preview(body: PreviewRequest, settings: SettingsDep) -> PreviewResult:
+    """Preview the final outcome, using an already prepared example for a single lecture."""
+    minutes, questions = checked_allowance(settings, body.product, body.price)
+    return PreviewResult(
+        product=body.product,
+        price=body.price,
+        status=simulate_outcome(body.outcome),
+        minutes=minutes,
+        questions=questions,
+    )
 
 
 @router.get("/account", dependencies=[Depends(enabled)])

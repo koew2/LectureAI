@@ -213,6 +213,7 @@ class LectureRetryRequest(BaseModel):
 class LectureResponse(LectureListItem):
     notes: MaterialNotes | None = None
     features: MaterialAccess | None = None
+    quiz_available: bool = False
     error_message: str | None
     processing_step: Literal["notes", "payment"] | None = None
     review_sample: str | None = None

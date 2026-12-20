@@ -5,7 +5,9 @@ import { button, node } from "./study-tools.js";
 export function topicMap(blocks, filename, points = []) {
   const title = blocks[0]?.depth === 1 ? blocks[0].text : "";
   const root = title || filename?.replace(/\.[^.]+$/, "") || "Тема лекции";
-  const rows = blocks.map((block, index) => ({ ...block, index })).slice(title ? 1 : 0);
+  const rows = blocks.map((block, index) => ({
+    ...block, index, text: block.table?.reading || block.text,
+  })).slice(title ? 1 : 0);
   const branches = [];
   const depth = rows.reduce((min, row) => row.depth ? Math.min(min, row.depth) : min, Infinity);
   let branch;
@@ -13,7 +15,7 @@ export function topicMap(blocks, filename, points = []) {
     if (row.depth === depth) {
       branch = { ...row, children: [] };
       branches.push(branch);
-    } else if (branch) {
+    } else if (branch && !row.table?.heading) {
       const emphasis = row.runs.find((run) => ["mark", "strong"].includes(run.tag));
       const text = emphasis?.text || row.text;
       branch.children.push({ text, index: row.index, priority: row.depth ? 2 : emphasis ? 1 : 0 });

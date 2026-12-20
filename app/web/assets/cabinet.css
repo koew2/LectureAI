@@ -100,7 +100,25 @@
 #progress-tracks progress::-webkit-progress-bar { background: var(--surface); }
 #progress-tracks progress::-webkit-progress-value { background: var(--accent); border-radius: 2rem; }
 #progress-tracks progress::-moz-progress-bar { background: var(--accent); border-radius: 2rem; }
-#progress-action { margin-top: 1.2rem; }
+#progress-action, #progress-review, #progress-example { margin-top: 1.2rem; }
+#quick-study {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .45rem 1.65rem;
+  padding: .8rem 0 0;
+}
+#quick-study a {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  padding: .45rem 0;
+  min-height: 44px;
+  font-size: .94rem;
+  font-weight: 580;
+  letter-spacing: -.02em;
+}
+#quick-study .icon, #quick-study a:hover { color: var(--accent-ink); }
 #progress-action.outline { border-color: transparent; color: var(--accent-ink); }
 #progress-action.outline:hover { border-color: var(--accent); }
 #score-help { max-width: 74ch; font-size: .92rem; margin-top: 1rem; }
@@ -255,6 +273,19 @@
   .signed-in #workspace .result-tabs:not(.transcript-only) button { flex: 1 1 auto; padding-inline: .6rem; }
 }
 @media (max-width: 600px) {
+  .signed-in #workspace .result-tabs[data-count="5"] {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.3fr 1.3fr 1fr 1fr;
+  }
+  .signed-in #workspace .result-tabs[data-count="5"] button {
+    grid-column: span 2;
+    padding-inline: .12rem;
+    font-size: clamp(.74rem, 3.5vw, .87rem);
+  }
+  .signed-in #workspace .result-tabs[data-count="5"] :is(#tab-quiz, #tab-chat) { grid-column: span 3; }
+  #quick-study { gap: .25rem 1rem; }
+  #quick-study a { font-size: .9rem; }
+  #study-progress:has(#progress-review:not([hidden])) img { display: none; }
   .signed-in .header-inner { min-height: 64px; gap: .4rem; }
   .signed-in #header-library { min-height: 40px; padding-inline: .8rem; }
   .signed-in #header-library span, .signed-in #account { display: none; }
@@ -282,6 +313,15 @@
   #view-quiz .quiz-controls .button { padding-inline: .65rem; }
 }
 @media (max-width: 359px) {
+  .signed-in #workspace .result-tabs[data-count="5"] {
+    gap: .16rem;
+    padding: .18rem;
+    grid-template-columns: 1fr 1fr 1.48fr 1.48fr 1fr 1fr;
+  }
+  .signed-in #workspace .result-tabs[data-count="5"] button {
+    padding-inline: 0;
+    letter-spacing: -.025em;
+  }
   .signed-in #header-library { min-height: 36px; }
   #study-progress img { display: none; }
   #subject-list { grid-template-columns: minmax(0,1fr); }

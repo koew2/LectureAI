@@ -90,6 +90,7 @@ async def test_empty_progress_requires_login(
         "duration_seconds": 0,
         "studied_cards": 0,
         "total_cards": 0,
+        "due_cards": 0,
         "completed_quizzes": 0,
         "attempts": 0,
         "average_score": None,
@@ -114,6 +115,7 @@ async def test_repeated_card_marks_persist_and_can_be_undone(
         progress = (await client.get(PROGRESS, headers=auth_headers)).json()
         assert progress["studied_cards"] == progress["lectures"][0]["studied_cards"] == int(mark)
         assert progress["total_cards"] == 1
+        assert progress["due_cards"] == int(not mark)
         assert progress["average_score"] is None
 
 
@@ -150,6 +152,7 @@ async def test_progress_counts_latest_attempt_once_and_isolates_accounts(
         "duration_seconds": 53.5,
         "studied_cards": 2,
         "total_cards": 5,
+        "due_cards": 3,
         "completed_quizzes": 2,
         "attempts": 4,
         "average_score": 37.5,

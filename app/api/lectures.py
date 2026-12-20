@@ -20,7 +20,7 @@ from app.api.subjects import owned_subject
 from app.checkout_models import Quote
 from app.core.config import Settings
 from app.material_models import MaterialEdit
-from app.models import AudioFile, LectureStatus, Summary, Transcription
+from app.models import AudioFile, LectureStatus, Quiz, Summary, Transcription
 from app.recovery import is_stalled, publish, schedule_lecture
 from app.schemas import (
     ChatRequest,
@@ -32,7 +32,7 @@ from app.schemas import (
     UploadResponse,
 )
 from app.services.ai import AIService, AIUnavailable
-from app.services.billing import reserve_question, settle_question
+from app.services.billing import active_plan, reserve_question, settle_question
 from app.services.checkout import Offer, prepare_retry
 from app.services.event_log import add_event, record_event
 from app.services.material_extract import (
@@ -44,6 +44,7 @@ from app.services.material_extract import (
     normalize_photo,
 )
 from app.services.materials import authorize_source, material_access, material_notes, snippet
+from app.services.note_text import visible_notes
 from app.services.quotes import check_storage, storage_lock, store_quote
 from app.services.storage import (
     discard_upload,
@@ -100,6 +101,7 @@ async def list_lectures(
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
     subject_id: UUID | Literal["none"] | None = None,
     completed_only: bool = False,
+    tutor_only: bool = False,
     q: Annotated[str, Query(max_length=255, pattern=r"^[^\x00]*$")] = "",
 ) -> list[LectureListItem]:
     """Return the user's lectures, newest first. Use subject_id=none for unassigned ones."""
@@ -109,13 +111,30 @@ async def list_lectures(
     elif subject_id is not None:
         await owned_subject(subject_id, user.id, session)
         statement = statement.where(AudioFile.subject_id == subject_id)
-    if completed_only:
+    if completed_only or tutor_only:
         statement = statement.where(AudioFile.status == LectureStatus.completed)
+    if tutor_only:
+        # Older imported lectures may only have notes. The course tutor needs
+        # the source transcription for every entry to verify its references.
+        statement = statement.where(
+            AudioFile.awaiting_capture.is_(False), AudioFile.transcription.has()
+        )
     if term := q.strip():
         # Literal, case-insensitive search including Cyrillic on PostgreSQL and SQLite.
         pattern = "(?i)" + re.escape(term)
         raw_notes = func.coalesce(MaterialEdit.text, Summary.structured_markdown)
         notes = func.replace(func.replace(func.replace(raw_notes, "**", ""), "==", ""), "`", "")
+        plain_term = term.replace("**", "").replace("==", "").replace("`", "")
+        # A table row is read with spaces between cells. A literal query
+        # spanning two cells can therefore contain a pipe in the source.
+        plain_pattern = "(?i)" + re.escape(plain_term or term)
+        candidate = notes.regexp_match(plain_pattern)
+        if " " in plain_term:
+            word = max(plain_term.split(" "), key=len)
+            candidate = or_(
+                candidate,
+                and_(notes.contains("|"), notes.regexp_match("(?i)" + re.escape(word))),
+            )
         visible = AudioFile.status == LectureStatus.completed
         matched = (
             statement.outerjoin(Summary, Summary.file_id == AudioFile.id)
@@ -128,24 +147,38 @@ async def list_lectures(
                         visible,
                         or_(
                             raw_notes.regexp_match(pattern),
-                            notes.regexp_match(pattern),
+                            candidate,
                             Transcription.clean_text.regexp_match(pattern),
                         ),
                     ),
                 )
             )
-            .add_columns(notes, raw_notes, Transcription.clean_text)
+            .add_columns(raw_notes, Transcription.clean_text)
             .order_by(AudioFile.created_at.desc(), AudioFile.id.desc())
-            .offset(offset)
-            .limit(limit)
+            .execution_options(yield_per=12)
         )
         results = []
-        for lecture, markdown, original, transcript in await session.execute(matched):
-            item = _list_item(lecture, settings)
-            if lecture.status == LectureStatus.completed:
-                item.summary_match = snippet(markdown, term) or snippet(original, term)
-                item.transcript_match = snippet(transcript, term)
-            results.append(item)
+        # SQL selects candidates without decoding all of a user's notes. Check
+        # balanced markup before pagination so a false match never hides a real hit.
+        rows = await session.stream(matched)
+        try:
+            async for lecture, original, transcript in rows:
+                item = _list_item(lecture, settings)
+                if lecture.status == LectureStatus.completed:
+                    item.summary_match = snippet(visible_notes(original), term)
+                    item.transcript_match = snippet(transcript, term)
+                if not (
+                    item.summary_match or item.transcript_match or snippet(item.filename, term)
+                ):
+                    continue
+                if offset:
+                    offset -= 1
+                    continue
+                results.append(item)
+                if len(results) == limit:
+                    break
+        finally:
+            await rows.close()
         return results
     statement = statement.order_by(AudioFile.created_at.desc(), AudioFile.id.desc())
     lectures = await session.scalars(statement.offset(offset).limit(limit))
@@ -278,6 +311,8 @@ async def store_lecture(
         )
         if material and user_id is not None:
             await authorize_source(session, settings, user_id, lecture)
+            plan, _ = await active_plan(session, settings, user_id)
+            lecture.billing_priority = plan == "pro"
         schedule_lecture(lecture, settings)
         session.add(lecture)
         await session.flush()
@@ -406,6 +441,15 @@ async def get_lecture(
         result.notes = material_notes(lecture.summary, await session.get(MaterialEdit, file_id))
         if lecture.status == LectureStatus.completed:
             result.features = await material_access(session, settings, user.id)
+            result.quiz_available = bool(
+                result.transcription and result.transcription.clean_text.strip()
+            )
+            if not result.quiz_available:
+                # Legacy notes may retain a graded quiz without its source transcript.
+                saved_quiz = select(Quiz.id).where(
+                    Quiz.lecture_id == file_id, Quiz.summary_id == lecture.summary.id
+                )
+                result.quiz_available = await session.scalar(saved_quiz) is not None
     return result
 
 
