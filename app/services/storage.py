@@ -191,11 +191,15 @@ async def discard_upload(path: Path, file_id: UUID) -> None:
             )
 
 
-async def save_upload(upload: UploadFile, file_id: UUID, settings: Settings) -> Path:
+async def save_upload(
+    upload: UploadFile, file_id: UUID, settings: Settings, *, formats: set[str] | None = None
+) -> Path:
     created_file: Path | None = None
     try:
         extension = Path(upload.filename or "").suffix.lower()
-        if extension not in ALLOWED_EXTENSIONS:
+        if formats is not None and extension not in formats:
+            raise HTTPException(415, "Неподдерживаемый тип материала")
+        if formats is None and extension not in ALLOWED_EXTENSIONS:
             raise HTTPException(status_code=415, detail="Allowed formats: mp3, wav, m4a, ogg")
         directory = settings.upload_dir.resolve()
         await run_in_threadpool(directory.mkdir, parents=True, exist_ok=True)
@@ -217,7 +221,7 @@ async def save_upload(upload: UploadFile, file_id: UUID, settings: Settings) -> 
                     raise HTTPException(status_code=507, detail="Audio storage is temporarily full")
                 await output.write(chunk)
         if size == 0:
-            raise HTTPException(status_code=400, detail="Audio file is empty")
+            raise HTTPException(400, "Файл пуст" if formats else "Audio file is empty")
     except BaseException as exc:
         if created_file is not None:
             await discard_upload(created_file, file_id)

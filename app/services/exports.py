@@ -12,7 +12,7 @@ from xml.sax.saxutils import escape
 
 from docx import Document
 from docx.document import Document as WordDocument
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_COLOR_INDEX, WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Mm, Pt, RGBColor
@@ -29,7 +29,7 @@ from reportlab.platypus import BaseDocTemplate, Flowable, Paragraph, SimpleDocTe
 from app.schemas import SummaryMarkdown
 
 _MARKDOWN = TypeAdapter(SummaryMarkdown)
-_INLINE = re.compile(r"(\*\*[^*]+\*\*|`[^`]+`)")
+_INLINE = re.compile(r"(\*\*[^*]+\*\*|==(?:[^=]|=(?!=))+==|`[^`]+`)")
 _FONT_DIR = Path(__file__).resolve().parents[1] / "fonts"
 _PDF_LOCK = Lock()
 _ACCENT = "6137CB"
@@ -85,6 +85,8 @@ def _runs(text: str) -> Iterator[tuple[str, str]]:
     for part in _INLINE.split(text):
         if part.startswith("**") and part.endswith("**") and len(part) > 4:
             yield "bold", part[2:-2]
+        elif part.startswith("==") and part.endswith("==") and len(part) > 4:
+            yield "highlight", part[2:-2]
         elif part.startswith("`") and part.endswith("`") and len(part) > 2:
             yield "code", part[1:-1]
         elif part:
@@ -97,6 +99,8 @@ def _pdf_text(text: str) -> str:
         safe = escape(value)
         if kind == "bold":
             safe = f"<b>{safe}</b>"
+        elif kind == "highlight":
+            safe = f'<span backColor="#FFE978">{safe}</span>'
         elif kind == "code":
             safe = f'<font color="#{_ACCENT}">{safe}</font>'
         result.append(safe)
@@ -242,6 +246,8 @@ def _docx(blocks: list[_Block]) -> bytes:
             run = paragraph.add_run(value)
             if kind == "bold":
                 run.bold = True
+            elif kind == "highlight":
+                run.font.highlight_color = WD_COLOR_INDEX.YELLOW
             elif kind == "code":
                 run.font.name = "Consolas"
                 run.font.color.rgb = RGBColor.from_string(_ACCENT)

@@ -163,7 +163,25 @@ class LectureSubjectRequest(BaseModel):
     subject_id: UUID | None
 
 
+class MaterialAccess(BaseModel):
+    photos: bool
+    maps: bool
+    translate: bool
+    speech: bool
+    documents_left: int | None
+
+
+class MaterialNotes(BaseModel):
+    text: str
+    version: str
+    edited: bool
+    original: str
+
+
 class LectureListItem(ORMModel):
+    source_kind: Literal["audio", "document", "photo"] = "audio"
+    summary_match: str | None = None
+    transcript_match: str | None = None
     id: UUID
     subject_id: UUID | None = None
     filename: str | None
@@ -193,6 +211,8 @@ class LectureRetryRequest(BaseModel):
 
 
 class LectureResponse(LectureListItem):
+    notes: MaterialNotes | None = None
+    features: MaterialAccess | None = None
     error_message: str | None
     processing_step: Literal["notes", "payment"] | None = None
     review_sample: str | None = None

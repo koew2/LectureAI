@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.billing_models import SandboxQuestion
 from app.checkout_models import Payment, Quote
 from app.core.config import Settings
+from app.material_models import MaterialPhoto
 from app.models import AudioFile, LectureProcessingResult, LectureStatus, User
 from app.schemas import UploadResponse
 from app.services.billing import (
@@ -44,7 +45,7 @@ async def finish_lecture(
     session: AsyncSession, settings: Settings, lecture: AudioFile, *, success: bool
 ) -> None:
     """Called under the worker's lecture lock. Never call a provider in this transaction."""
-    if settings.billing_mode == "off" or lecture.user_id is None:
+    if settings.billing_mode == "off" or lecture.user_id is None or lecture.source_kind != "audio":
         return
     quote = await session.get(Quote, lecture.id, with_for_update=True)
     if quote is not None and quote.state == "single":
@@ -232,6 +233,11 @@ async def _schedule(
         raise HTTPException(409, "Запись уже обрабатывается или готова")
     schedule_lecture(lecture, settings)
     await session.flush()
+    await session.execute(
+        update(MaterialPhoto)
+        .where(MaterialPhoto.quote_id == quote.id)
+        .values(file_id=lecture.id, quote_id=None)
+    )
     quote.state = "single" if single else "minutes"
     if not single:
         await reserve_minutes(

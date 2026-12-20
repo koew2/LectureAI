@@ -1,0 +1,118 @@
+/* Source selector and moments on the existing lecture timeline. */
+#material-types {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .25rem;
+  padding: .25rem;
+  margin-bottom: .95rem;
+  background: var(--wash);
+  border-radius: .9rem;
+}
+
+#material-types button {
+  min-height: 2.7rem;
+  padding: .5rem .3rem;
+  font: inherit;
+  font-size: .95rem;
+  font-weight: 580;
+  color: var(--muted);
+  border-radius: .65rem;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+#material-types button:hover { color: var(--accent-ink); }
+#material-types [aria-pressed=true] {
+  color: var(--accent-ink);
+  background: var(--surface);
+  border-color: var(--rule);
+}
+
+#material-info { margin: .5rem 0 1rem; }
+#material-info a { white-space: nowrap; }
+#download-anki { display: block; margin: 1.15rem auto .3rem; }
+#material-moments { margin: .35rem 0 1.2rem; }
+#material-moments summary, .moment-photo summary {
+  cursor: pointer;
+  color: var(--accent-ink);
+  font-weight: 600;
+  font-size: .93rem;
+  padding-block: .4rem;
+}
+.moment-list { list-style: none; padding: 0; margin: 0; }
+.moment-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-block: .45rem;
+  border-bottom: 1px solid var(--rule);
+  gap: .65rem;
+}
+.moment-list button:first-child { text-align: left; overflow-wrap: anywhere; }
+.moment-list button+button { font-size: .85rem; color: var(--muted); }
+.moment-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .55rem;
+  margin-block: .5rem;
+}
+.moment-tools input { flex: 1; min-width: min(14rem,100%); }
+.moment-strip { display: flex; flex-wrap: wrap; gap: .5rem; }
+.moment-preview {
+  display: inline-flex;
+  align-items: center;
+  font: inherit;
+  font-size: .86rem;
+  font-weight: 550;
+  color: var(--ink);
+  background: var(--surface);
+  padding: .22rem .7rem .22rem .22rem;
+  border: 1px solid var(--rule);
+  gap: .55rem;
+  border-radius: .6rem;
+  min-height: 2.65rem;
+  cursor: pointer;
+}
+.moment-preview:hover { border-color: var(--accent); }
+.moment-preview img { width: 3.2rem; height: 2.2rem; object-fit: cover; border-radius: .36rem; }
+.moment-photo {
+  grid-column: -2 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 13rem) minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+  margin: .25rem 0 .65rem;
+}
+.moment-photo img { display: block; max-width: 100%; max-height: 17rem; border-radius: .55rem; }
+.moment-photo strong, .moment-photo button { display: block; font-size: .93rem; }
+.moment-photo p, #transcript-content > p { white-space: pre-wrap; overflow-wrap: anywhere; }
+#lecture-list .found-material { flex-wrap: wrap; padding-bottom: .65rem; }
+#lecture-list .material-match {
+  flex: 1 0 100%;
+  width: 100%;
+  display: block;
+  padding: .25rem .7rem .25rem 3.8rem;
+  line-height: 1.5;
+  text-decoration: none;
+  color: var(--muted);
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+}
+#lecture-list .material-match strong { color: var(--accent-ink); margin-right: .55rem; }
+#lecture-list .material-match:hover { color: var(--ink); }
+.material-match mark, #transcript-content .note-hit {
+  background: var(--note);
+  color: var(--note-ink);
+  border-radius: .2rem;
+}
+@media (max-width: 640px) {
+  #material-types { grid-template-columns: 1fr 1fr; }
+  .moment-photo { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+  .moment-tools > * { flex: 1 0 100%; }
+  #lecture-list .material-match { padding-inline: .5rem; }
+  #lecture-list .found-material .lecture-row { flex: 1 1 60%; }
+}
+.moment-source { margin-bottom: 1.15rem; }
+.moment-source summary { cursor: pointer; color: var(--accent-ink); font-weight: 600; }
+.moment-source img { display: block; max-width: 100%; max-height: 60vh; margin-top: .75rem; border-radius: .6rem; }

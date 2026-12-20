@@ -25,6 +25,8 @@ from app.api import (
     exams,
     exports,
     lectures,
+    material_moments,
+    materials,
     options,
     progress,
     quizzes,
@@ -117,6 +119,8 @@ app.include_router(auth.router, prefix="/api/v1")
 app.include_router(billing.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(lectures.router, prefix="/api/v1")
+app.include_router(materials.router, prefix="/api/v1")
+app.include_router(material_moments.router, prefix="/api/v1")
 app.include_router(exams.router, prefix="/api/v1")
 app.include_router(smart_oral.router, prefix="/api/v1")
 app.include_router(smart_plan.router, prefix="/api/v1")

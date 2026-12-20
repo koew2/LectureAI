@@ -1,8 +1,12 @@
 import { canExportVtt, clock, exportText, fillLanguages, languageName, limitText } from "./lecture-tools.js";
 import { clearPlayer, mountPlayer } from "./player.js?v=1";
-import { createCabinet } from "./cabinet.js";
+import { createCabinet } from "./cabinet.js?v=6";
+import { createMaterialUpload } from "./material-upload.js";
+import { mountMoments, mountPhotoSource } from "./material-moments.js";
+import { mountNotes, clearNotesDrafts } from "./material-notes.js";
+import { focusRow, noteBlocks, renderNotes } from "./material-notes-format.js";
 import { createQuiz } from "./quiz.js";
-import { billingError, createBilling } from "./billing.js";
+import { billingError, createBilling } from "./billing.js?v=6";
 import { referralCode } from "./connections.js";
 import { studyRoute } from "./study-tools.js";
 import { readTrials, storeTrials, showOtherTrials, setUploadMode, showFileDuration, showTrialActions } from "./trial-ui.js?v=1";
@@ -106,7 +110,20 @@ let detailRequest = 0;
 let pollTimer;
 let preferredTab = "summary";
 let cardIndex = 0;
+let reader;
+let releaseMoments;
+function clearMaterials() {
+  reader?.destroy();
+  reader = null;
+  releaseMoments?.();
+  releaseMoments = null;
+}
+const upload = createMaterialUpload({
+  api: authorized, options: () => uploadOptions, metered: () => billing.enabled(),
+  feedback: (message, failed) => notice("upload-notice", message, failed),
+});
 const cabinet = createCabinet({
+  uploadPage: upload.page,
   api: authorized, json, open: openLecture, lectureName, statusBadge, isTrial, renderMarkdown,
   refreshBalance: () => billing.refresh(),
   clear: () => {
@@ -232,6 +249,7 @@ function setSession(value, restoreTrial = true) {
   refreshInFlight = null;
   if (session && session.user_id !== value?.user_id) {
     forgetAllTrials();
+    clearNotesDrafts(session.user_id);
   }
   session = value;
   if (value) clearInvitation();
@@ -259,6 +277,7 @@ function setSession(value, restoreTrial = true) {
 }
 
 function clearResult() {
+  clearMaterials();
   billing.lecture(null);
   quiz.clear();
   detailRequest++;
@@ -697,8 +716,8 @@ async function loadOptions() {
     byId("upload-limits").textContent = limitText(options);
     byId("format-limits").textContent = limitText(options) + " ";
     byId("ai-disclosure").textContent = options.local_ai
-      ? "Конспект, карточки, тесты и ответы создаёт ИИ."
-      : "Для конспекта, карточек, тестов и ответов на вопросы фрагменты расшифровки передаются внешнему ИИ.";
+      ? "Конспект, карточки, перевод и ответы создаёт локальный сервис."
+      : "Для конспекта, карточек, перевода и ответов фрагменты текста передаются внешнему ИИ.";
     if (activeLecture) {
       const picker = byId("retry-language");
       if (picker.options.length) {
@@ -842,10 +861,12 @@ function renderLectureActions(lecture) {
   byId("review-sample").textContent = review ? sample.slice(0, 300) + (sample.length > 300 ? "…" : "") : "";
   byId("confirm-language").hidden = !review;
   const retry = byId("retry-lecture");
-  retry.hidden = !failed;
+  const material = lecture.source_kind && lecture.source_kind !== "audio";
+  retry.hidden = !failed && !(material && lecture.status === "completed");
   retry.textContent = lecture.requested_language ? "Повторить распознавание"
     : hasText ? "Создать конспект заново" : "Повторить обработку";
   const picker = byId("language-picker");
+  picker.hidden = !!material;
   const select = byId("retry-language");
   const selected = lecture.requested_language || language || "auto";
   if (picker.dataset.lecture !== lecture.id || !picker.open || !select.options.length) {
@@ -947,27 +968,22 @@ byId("upload-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const current = session;
   const revision = guestRevision;
-  const file = fileInput.files[0];
-  if (!file || !/\.(mp3|wav|m4a|ogg)$/i.test(file.name) || !file.size) {
-    notice("upload-notice", "Выбери непустой файл MP3, WAV, M4A или OGG.", true);
-    return;
-  }
-  if (uploadOptions && file.size > uploadOptions.max_upload_bytes) {
-    notice("upload-notice", "Запись слишком большая. " + limitText(uploadOptions), true);
-    return;
-  }
+  const file = upload.file;
+  const warning = upload.validate(file);
+  if (warning) return notice("upload-notice", warning, true);
   const data = new FormData();
   data.set("language", byId("upload-language").value);
   const subject = byId("upload-subject");
   if (current && subject.value) data.set("subject_id", subject.value);
   data.set("file", file);
-  const submit = event.currentTarget.querySelector('button[type="submit"]');
+  const submit = byId("submit-upload");
+  upload.busy(true);
   submit.disabled = fileInput.disabled = byId("upload-language").disabled = true;
   subject.disabled = byId("add-upload-subject").disabled = true;
-  notice("upload-notice", current && billing.enabled() ? "Загружаем запись и проверяем длительность…" : "Отправляем запись…");
+  notice("upload-notice", upload.material ? "Загружаем материал…" : current && billing.enabled() ? "Загружаем запись и проверяем длительность…" : "Отправляем запись…");
   try {
     const result = current
-      ? await authorized("/lectures/upload", { method: "POST", body: data })
+      ? await upload.send(data)
       : await request("/trials/upload", { ...browserPost, body: data });
     if (session !== current || (!current && guestRevision !== revision)) return;
     fileInput.value = "";
@@ -999,6 +1015,7 @@ byId("upload-form").addEventListener("submit", async (event) => {
   } finally {
     submit.disabled = fileInput.disabled = byId("upload-language").disabled = false;
     subject.disabled = byId("add-upload-subject").disabled = false;
+    upload.busy(false);
   }
 });
 
@@ -1033,7 +1050,8 @@ function displayLecture(data) {
   activeLecture = data;
   cabinet.showLecture(data);
   if (!isTrial(data.id)) billing.lecture(data);
-  byId("lecture-title").textContent = lectureName(data);
+  const prefix = { document: "Документ · ", photo: "Фото · " }[data.source_kind] || "";
+  byId("lecture-title").textContent = prefix + lectureName(data);
   notice("lecture-notice", statusText(data), data.status === "failed");
   showTrialActions(data, !!session);
   if (originalFile?.id === data.id) originalFile.language = data.language;
@@ -1042,9 +1060,12 @@ function displayLecture(data) {
     trialExpiryTimer = setTimeout(() => trialUnavailable(data.id), Math.max(0, Date.parse(data.trial_expires_at) - Date.now()));
   }
   renderLectureActions(data);
-  const changed = !previous || previous.status !== data.status || previous.updated_at !== data.updated_at;
+  const changed = !previous || previous.status !== data.status || previous.updated_at !== data.updated_at ||
+    previous.notes?.version !== data.notes?.version ||
+    ["photos", "speech", "translate", "maps"].some(key => previous.features?.[key] !== data.features?.[key]);
   if (changed) quiz.clear();
   if (!data.transcription) {
+    clearMaterials();
     byId("lecture-content").hidden = true;
     clearPlayer();
   } else if (changed || !previous?.transcription) renderResults(data);
@@ -1091,6 +1112,16 @@ async function loadLecture() {
 }
 
 function statusText(lecture) {
+  if (lecture.source_kind && lecture.source_kind !== "audio") {
+    if (lecture.status === "failed") {
+      const error = lecture.error_message || "";
+      if (/^[А-ЯЁ]/.test(error)) return error;
+      return lecture.transcription ? "Текст сохранён. Попробуй создать конспект заново." : "Обработка не удалась. Повтори попытку.";
+    }
+    if (lecture.status === "processing" && !lecture.transcription) {
+      return lecture.source_kind === "photo" ? "Распознаём текст на снимке…" : "Читаем документ…";
+    }
+  }
   if (lecture.processing_step === "payment") return "Материалы готовы. Ждём подтверждения списания за лекцию.";
   if (lecture.stalled) return "Обработка задерживается. Запись сохранена. Мы проверим статус автоматически.";
   if (lecture.status === "pending") return "В очереди. Статус обновляется автоматически.";
@@ -1190,6 +1221,10 @@ function addFormattedText(node, text) {
 }
 
 function renderResults(lecture) {
+  clearMaterials();
+  const audio = !lecture.source_kind || lecture.source_kind === "audio";
+  byId("tab-transcript").textContent = audio ? "Расшифровка" : "Текст";
+  byId("download-notes-txt").hidden = byId("download-anki").hidden = !lecture.notes || lecture.status !== "completed";
   const summary = lecture.summary;
   const ready = !!summary && lecture.status === "completed";
   const transcript = lecture.transcription;
@@ -1202,12 +1237,26 @@ function renderResults(lecture) {
       ? (!ready || isTrial(lecture.id)) : !summary && tab.dataset.tab !== "transcript";
   }
   if (summary) {
-    renderMarkdown(byId("summary-content"), summary.structured_markdown);
+    if (ready && lecture.notes && !isTrial(lecture.id)) {
+      const path = "/materials/" + lecture.id;
+      const current = session;
+      reader = mountNotes({
+        root: byId("summary-content"), lecture, userId: session.user_id, features: lecture.features,
+        async save(body) {
+          const saved = await authorized(path + "/notes", { ...json(body), method: "PUT" });
+          if (current === session && activeLecture?.id === lecture.id) activeLecture.notes = saved;
+          return saved;
+        },
+        translate: async body => (await authorized(path + "/translation", json(body))).text,
+      });
+    } else if (lecture.notes?.edited) {
+      renderNotes(byId("summary-content"), noteBlocks(lecture.notes.text));
+    } else renderMarkdown(byId("summary-content"), summary.structured_markdown);
     byId("view-summary").classList.toggle("compact-summary", summary.structured_markdown.length < 750);
     const points = byId("key-points");
     const outline = summary.key_points_json.map((point) => "- " + point).join("\n");
     const onlyOutline = summary.structured_markdown.endsWith("\n\n" + outline);
-    points.hidden = byId("key-points-title").hidden = onlyOutline;
+    points.hidden = byId("key-points-title").hidden = onlyOutline && !reader && !lecture.notes?.edited;
     points.replaceChildren(...summary.key_points_json.map((point) => element("li", point)));
     renderCard();
     if (ready && !isTrial(lecture.id)) renderChat();
@@ -1225,10 +1274,66 @@ function renderResults(lecture) {
   const available = !byId(`tab-${preferredTab}`).hidden;
   selectTab(available ? preferredTab : "transcript", available);
   byId("lecture-content").hidden = false;
-  const route = studyRoute(location.hash);
-  mountPlayer(lecture, apiRoot + resultPath(lecture.id) + "/audio", () => selectTab("transcript"),
-    route.id === lecture.id ? route.time : undefined);
+  if (audio) {
+    const route = studyRoute(location.hash);
+    const showTranscript = () => selectTab("transcript");
+    mountPlayer(lecture, apiRoot + resultPath(lecture.id) + "/audio", showTranscript,
+      route.id === lecture.id ? route.time : undefined);
+    if (ready && lecture.features) releaseMoments = mountMoments({ lecture, api: authorized, json, showTranscript });
+  } else {
+    clearPlayer();
+    if (lecture.source_kind === "photo" && lecture.features?.photos) {
+      releaseMoments = mountPhotoSource(lecture.id, authorized);
+    }
+  }
+  const query = new URLSearchParams(location.hash.split("?")[1]).get("find")?.trim();
+  if (query && ready) {
+    if (preferredTab === "summary") reader?.focusMatch(query);
+    if (preferredTab === "transcript") {
+      const rows = [...byId("transcript-content").querySelectorAll(":scope > p, .segment > p")];
+      const hit = rows.find(row => row.textContent.toLowerCase().includes(query.toLowerCase()));
+      if (hit) focusRow(hit, query);
+      else {
+        const offset = transcript.clean_text.toLowerCase().indexOf(query.toLowerCase());
+        if (offset < 0 || !rows.length) return;
+        let index = 0;
+        let size = 0;
+        while (index < rows.length - 1 && (size += rows[index].textContent.length + 1) <= offset) index++;
+        focusRow(rows[index]);
+      }
+    }
+  }
 }
+
+function downloadMaterial(blob, suffix) {
+  const url = URL.createObjectURL(blob);
+  const link = element("a");
+  link.href = url;
+  link.download = lectureName(activeLecture).replace(/\.[^.]+$/, "") + suffix;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+byId("download-notes-txt").addEventListener("click", () => {
+  if (activeLecture?.notes) downloadMaterial(
+    new Blob([activeLecture.notes.text], { type: "text/plain;charset=utf-8" }), " — конспект.txt",
+  );
+});
+byId("download-anki").addEventListener("click", async event => {
+  const id = activeId;
+  const current = session;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const blob = await authorized("/materials/" + id + "/anki", { download: true });
+    if (session === current && id === activeLecture?.id) {
+      downloadMaterial(blob, " — Anki.txt");
+      notice("card-notice", "В Anki выбери «Импорт», затем скачанный файл. Первое поле — вопрос, второе — ответ.");
+    }
+  } catch (error) {
+    if (session === current && id === activeLecture?.id) notice("card-notice", billingError(error), true);
+  } finally { button.disabled = false; }
+});
 
 async function downloadSummary(format) {
   const id = activeId;

@@ -13,11 +13,24 @@
 
 	@upload {
 		method POST
-		path /api/v1/lectures/upload /api/v1/lectures/upload/ /api/v1/trials/upload /api/v1/trials/upload/
+		path /api/v1/materials/upload /api/v1/materials/upload/ /api/v1/materials/*/photo /api/v1/materials/*/photo/ /api/v1/lectures/upload /api/v1/lectures/upload/ /api/v1/trials/upload /api/v1/trials/upload/
 	}
 	handle @upload {
 		request_body {
 			max_size 101MiB
+		}
+		reverse_proxy api:8000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	@notes {
+		method PUT
+		path /api/v1/materials/*/notes /api/v1/materials/*/notes/
+	}
+	handle @notes {
+		request_body {
+			max_size 2MiB
 		}
 		reverse_proxy api:8000 {
 			header_up X-Forwarded-For {remote_host}

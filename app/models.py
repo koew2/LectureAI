@@ -1,7 +1,7 @@
 """Persistence models shared by the API, worker and Alembic."""
 
 import enum
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -115,6 +115,8 @@ class AudioFile(Base):
     original_duration: Mapped[float | None] = mapped_column(Float)
     billing_priority: Mapped[bool] = mapped_column(Boolean, server_default=false())
     awaiting_capture: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    source_kind: Mapped[str] = mapped_column(String(12), server_default="audio")
+    document_month: Mapped[date | None] = mapped_column()
     file_path: Mapped[str] = mapped_column(Text)
     filename: Mapped[str | None] = mapped_column(String(255))
     duration: Mapped[float | None] = mapped_column(Float)
@@ -253,6 +255,7 @@ class QuizAttempt(Base):
 from app import billing_models as billing_models  # noqa: E402
 from app import checkout_models as checkout_models  # noqa: E402
 from app import exam_models as exam_models  # noqa: E402
+from app import material_models as material_models  # noqa: E402
 from app import referral_models as referral_models  # noqa: E402
 from app import smart_oral_models as smart_oral_models  # noqa: E402
 from app import smart_plan_models as smart_plan_models  # noqa: E402

@@ -172,6 +172,8 @@ export function createBilling({ request, api, json, showAuth, openLecture }) {
       const labels = [];
       if (!allExtras && extras) labels.push("PDF, Word и тесты");
       if (priority) labels.push("Приоритет в очереди");
+      labels.push(id === "free" ? "3 документа в месяц" : "Документы, фото, карты и перевод");
+      if (id === "pro") labels.push("Озвучивание конспекта");
       if (plan.exams) labels.push("Подготовка к экзамену");
       if (plan.course_tutor) labels.push("Тьютор по предмету");
       if (plan.personal_plan) labels.push("Персональный план");
@@ -458,7 +460,7 @@ export function createBilling({ request, api, json, showAuth, openLecture }) {
       for (const hint of document.querySelectorAll(".billing-hint")) {
         hint.textContent = mode + ". Настоящие деньги не списываются.";
       }
-      if (user) el("submit-upload").textContent = "Рассчитать стоимость";
+      if (user && !el("upload-language").hidden) el("submit-upload").textContent = "Рассчитать стоимость";
       if (location.hash === "#pricing" && !user) el("pricing").scrollIntoView();
       void refresh();
     } catch {

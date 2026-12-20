@@ -15,7 +15,7 @@ RUN python -m pip install -r /tmp/api.txt
 RUN mkdir -p /srv/eduflow/uploads && chown eduflow:eduflow /srv/eduflow/uploads
 
 FROM base AS api
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 COPY alembic.ini ./
 COPY alembic ./alembic
@@ -26,7 +26,7 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 FROM base AS worker
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgomp1 \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgomp1 tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/* \
     && python -m pip install -r /tmp/worker.txt
 ENV HF_HOME=/home/eduflow/.cache/huggingface

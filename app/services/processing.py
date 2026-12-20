@@ -23,6 +23,7 @@ from app.services.ai import AIService, AITruncated, AIUnavailable
 from app.services.checkout import REVIEW_HOLD, finish_lecture
 from app.services.event_log import add_event
 from app.services.mail import notify_lecture_owner
+from app.services.material_extract import MaterialError, extract_material
 from app.services.storage import discard_upload
 from app.services.transcription import LANGUAGE_REVIEW_THRESHOLD, InvalidAudio, Transcriber
 from app.services.trials import decode_preview, preview_path, write_preview
@@ -54,7 +55,7 @@ async def _clear_summary(session: AsyncSession, file_id: UUID) -> None:
 
 
 def _failure_message(exc: Exception) -> str:
-    if isinstance(exc, InvalidAudio):
+    if isinstance(exc, InvalidAudio | MaterialError):
         return str(exc)
     if isinstance(exc, AITruncated):
         return "AI output limit reached while generating study notes."
@@ -127,8 +128,26 @@ async def process_lecture(
                 current.updated_at = datetime.now(UTC)
                 await session.commit()
                 await discard_upload(source, file_id)
-            if saved is not None and lecture.requested_language is None:
+            if saved is not None and (
+                lecture.requested_language is None or lecture.source_kind != "audio"
+            ):
                 clean_text = saved.clean_text
+            elif lecture.source_kind != "audio":
+                clean_text = await asyncio.to_thread(extract_material, Path(lecture.file_path))
+                current = await _current_attempt(session, file_id, token)
+                if current is None:
+                    return
+                session.add(
+                    Transcription(
+                        file_id=file_id,
+                        raw_text=clean_text,
+                        clean_text=clean_text,
+                        timestamps_json=[],
+                    )
+                )
+                current.updated_at = datetime.now(UTC)
+                current.next_dispatch_at = current.updated_at + timeout
+                await session.commit()
             else:
                 language = lecture.requested_language or lecture.language
                 transcript = await asyncio.to_thread(
