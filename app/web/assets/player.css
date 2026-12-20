@@ -1,0 +1,94 @@
+/* Keep pause and seek reachable when following a long transcript. */
+#lecture-player {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: .25rem 1rem;
+  padding-block: .6rem;
+  background: var(--surface);
+}
+
+#lecture-player:empty,
+#lecture-content:has(#view-transcript[hidden]) #lecture-player button { display: none; }
+
+#lecture-player audio {
+  display: block;
+  flex: 1 1 18rem;
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+#lecture-player audio::-webkit-media-controls-panel { background: var(--accent-surface); }
+#lecture-player .notice { flex-basis: 100%; margin: 0; }
+#lecture-player button { min-height: 36px; }
+
+#transcript-content .segment {
+  padding-inline: .75rem;
+  grid-template-columns: minmax(5.75rem, max-content) minmax(0, 1fr);
+  scroll-margin-top: 5rem;
+}
+
+#transcript-content .segment:has(time[hidden]) p { grid-column: 2; }
+
+#transcript-content .segment[aria-current="time"] {
+  box-shadow: inset 3px 0 var(--accent);
+  background: color-mix(in srgb, var(--accent-surface) 66%, var(--surface));
+  border-radius: .6rem;
+}
+
+.cue-time,
+.cue-original {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  border: 0;
+  color: var(--accent-ink);
+  min-height: 40px;
+}
+
+.cue-time::before,
+.cue-original::before {
+  content: "";
+  width: .72em;
+  height: .85em;
+  flex: none;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.cue-time {
+  align-self: start;
+  justify-content: center;
+  white-space: nowrap;
+  padding: .3rem .55rem;
+  background: var(--accent-surface);
+  border-radius: .65rem;
+  font: 600 .94rem/1.35 var(--mono);
+}
+
+.cue-time:hover:not(:disabled),
+[aria-current="time"] .cue-time { color: var(--on-primary); background: var(--primary); }
+
+.cue-original {
+  background: transparent;
+  padding: 0;
+  font-size: .85rem;
+  font-weight: 640;
+  line-height: 1.35;
+  text-align: left;
+  text-underline-offset: .24em;
+}
+
+.cue-original:hover:not(:disabled) { text-decoration: underline; }
+#key-points .cue-original { color: var(--note-ink); }
+
+@media (max-width: 580px) {
+  #transcript-content .segment { grid-template-columns: 1fr; gap: .5rem; }
+  #transcript-content .segment:has(time[hidden]) p { grid-column: 1; }
+  .cue-time { justify-self: start; }
+}

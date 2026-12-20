@@ -1,0 +1,62 @@
+{
+	email {$ACME_EMAIL}
+	admin off
+}
+
+{$PUBLIC_DOMAIN} {
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	@upload {
+		method POST
+		path /api/v1/materials/upload /api/v1/materials/upload/ /api/v1/materials/*/photo /api/v1/materials/*/photo/ /api/v1/lectures/upload /api/v1/lectures/upload/ /api/v1/trials/upload /api/v1/trials/upload/
+	}
+	handle @upload {
+		request_body {
+			max_size 101MiB
+		}
+		reverse_proxy api:8000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	# Audio answers use multipart form data. Allow 12 MiB plus framing.
+	@oralAnswer {
+		method POST
+		path_regexp oralAnswer ^/api/v1/smart/oral/[a-fA-F0-9-]+/answer/[12]/?$
+	}
+	handle @oralAnswer {
+		request_body {
+			max_size 13MiB
+		}
+		reverse_proxy api:8000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	@notes {
+		method PUT
+		path /api/v1/materials/*/notes /api/v1/materials/*/notes/
+	}
+	handle @notes {
+		request_body {
+			max_size 2MiB
+		}
+		reverse_proxy api:8000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	handle {
+		request_body {
+			max_size 64KiB
+		}
+		reverse_proxy api:8000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+}
